@@ -228,3 +228,41 @@ reader for ambiguous labels is still planned (protocol section 7).
 - A spreadsheet or web form for labelling. Rejected for now: a CSV is diffable in git, so every label change has a history.
 
 **Next:** choose the first two reviewers, check their free plans cover private repos, and run them.
+
+## Step 6 — Run the reviewer: Proofline only (2026-12-13)
+
+**What:**
+
+- `bench.py prepare --provider P --owner O [--condition C]`: creates the reviewer's private run repo with only the base app on `main`
+  and no PRs, and logs a `prepared` event. One new test (30 in total).
+- Created and checked `reports-proofline-code` and `reports-proofline-snapshot`: both PRIVATE, default branch `main`, only the 4 app
+  files, 0 PRs.
+- The operator installed the Proofline GitHub App on those two repos only, not on `ai-pr-reviewer` (which holds the answer key).
+- Opened 11 PRs at 08:59:01–09:00:43 UTC: 8 in `code` (cases 01–08) and 3 in `snapshot` (cases 04–06, with evidence in the body).
+  Each one is logged as an `opened` event in `ledger/events.jsonl`.
+- Checked every PR against the pins: head SHA, base SHA, title and body match the case files, there is one commit, and it is open.
+  The commits are authored by the upstream "Report Service" identity; no Claude identity appears anywhere.
+
+**Decisions and why:**
+
+1. **Proofline is the only reviewer.** This was the operator's choice: the challenge is Proofline's assignment. **This is a
+   limitation:** the challenge asks for at least 2 reviewers, so this run measures one reviewer against the key and compares no
+   reviewers with each other.
+2. **Install before open.** The repos were created empty (`prepare`) and the app installed before any PR existed, so every PR gets a
+   fair start and the 60-minute window measures the reviewer, not the install.
+3. **Only the run repos are visible to the reviewer.** The answer key, protocol and harness live in `ai-pr-reviewer`, which Proofline
+   was told not to access, so the reviewer can't read the expected answers.
+4. **Settings were not reported.** The operator chose to open the PRs without reporting Proofline's plan/credits, learning/memory
+   setting or connected environments. Every `opened` event records `settings` as "not reported by operator". **This is a
+   limitation:** a reader can't tell whether learning, memory or any environment influenced the reviews.
+
+**Windows:** the code PRs become final after 10:05:03 UTC, and the snapshot PRs after 10:05:43 UTC (opened + 60 min + 5 min grace).
+`collect` before then only shows what has arrived so far.
+
+**Alternatives considered:**
+
+- Adding a second reviewer to meet the ≥2 rule. Not done: it was the operator's decision to run Proofline only.
+- Installing the app on all repositories. Rejected: it would give the reviewer access to the answer key.
+
+**Next:** after the windows close, run `python bench.py collect --provider proofline --reviewer <bot login>` for both conditions,
+taking the bot login from the actual comments. Then `export-claims`, labelling and `report`.

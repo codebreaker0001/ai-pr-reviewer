@@ -176,6 +176,14 @@ class OpenTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.open()
 
+    def test_prepare_makes_the_repo_without_prs_then_open_reuses_it(self):
+        bench.main(["prepare", "--provider", "demo", "--owner", "me"])
+        repo = self.gh.repos["me/reports-demo-code"]
+        self.assertEqual((repo["visibility"], repo["branches"], repo["prs"]), ("PRIVATE", {"main": PINS["base"]}, []))
+        self.open()
+        self.assertEqual(len(repo["prs"]), 8)
+        self.assertEqual(sum(1 for c in self.gh.calls if c[:3] == ("gh", "repo", "create")), 1)
+
 
 
 

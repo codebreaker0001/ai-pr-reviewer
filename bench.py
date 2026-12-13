@@ -1,5 +1,7 @@
 """Benchmark harness for AI pull request reviewers.
 
+    python bench.py prepare --provider NAME --owner GITHUB_USER [--condition code|snapshot]
+        # then install the reviewer's GitHub App on that repo ONLY, before opening PRs
     python bench.py open --provider NAME --owner GITHUB_USER [--condition code|snapshot] [--cases 01 02 ...]
                          [--repeat N] [--settings "plan, model, learning off"]
     python bench.py collect --provider NAME --reviewer 'BOT_LOGIN[bot]' [--condition code|snapshot]
@@ -151,6 +153,15 @@ def find_pr(repo, branch):
               "--json", "number,url,createdAt,headRefOid,baseRefName")
     prs = json.loads(out or "[]")
     return prs[0] if prs else None
+
+
+def cmd_prepare(a):
+    """Create the private run repo with the pinned app as main, and no PRs, so the reviewer can be installed first."""
+    repo = repo_name(a.owner, a.provider, a.condition)
+    ensure_repo(repo, load_pins()["base"])
+    log(event="prepared", provider=a.provider, condition=a.condition, repo=repo)
+    print(f"ready: https://github.com/{repo} (private, main = pinned base, no PRs)\n"
+          f"next: install the {a.provider} GitHub App on {repo} ONLY, then run `bench.py open`")
 
 
 def cmd_open(a):
@@ -379,6 +390,11 @@ def cmd_report(a):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(required=True, dest="command")
+    r = s.add_parser("prepare", help="create the private run repo, without PRs")
+    r.add_argument("--provider", required=True, type=str.lower)
+    r.add_argument("--owner", required=True)
+    r.add_argument("--condition", choices=["code", "snapshot"], default="code")
+    r.set_defaults(f=cmd_prepare, cases=[])
     o = s.add_parser("open", help="open the case PRs for one provider")
     o.add_argument("--provider", required=True, type=str.lower)
     o.add_argument("--owner", required=True)
