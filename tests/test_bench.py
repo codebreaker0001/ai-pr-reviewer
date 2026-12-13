@@ -264,5 +264,122 @@ class CollectTests(unittest.TestCase):
             bench.main(["mark", self.aid, "error"])
 
 
+class GradingTests(unittest.TestCase):
+    """A made-up reviewer 'acme' reviews all cases; its comments are chosen to produce every outcome."""
+
+    BOT = "acme-review[bot]"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.gh = FakeGitHub()
+        self.clock = bench.ts("2026-12-13T10:30:00Z")
+        for p in (mock.patch.object(bench, "run", self.gh.run),
+                  mock.patch.object(bench, "LEDGER", self.tmp / "events.jsonl"),
+                  mock.patch.object(bench, "EVIDENCE", self.tmp / "evidence"),
+                  mock.patch.object(bench, "CLAIMS", self.tmp / "claims.csv"),
+                  mock.patch.object(bench, "MAPPING", self.tmp / "mapping.json"),
+                  mock.patch.object(bench, "utcnow", lambda: self.clock)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.tmp)
+        bench.main(["open", "--provider", "acme", "--owner", "me"])
+        bench.main(["open", "--provider", "acme", "--owner", "me", "--condition", "snapshot"])
+        say = lambda case, text, at="2026-12-13T10:05:00Z": self.gh.post(case, "issue_comments", self.BOT, at, text)
+        say("01", "\U0001F41B Acme found: rows sharing the boundary scheduled_at are skipped")
+        say("02", "acme-review thinks the CSV output may be off")
+        say("03", "Summary by AcmeCorp: batches deliveries in groups of 20")
+        say("04", "If an older worker still reads legacy_format it will break")
+        say("06", "Consider adding a docstring")
+        say("07", "This index will slow every insert badly")
+        say("07", "late remark", at="2026-12-13T11:30:00Z")
+        self.gh.post("08", "reviews", self.BOT, "2026-12-13T10:02:00Z", "", state="APPROVED")
+        self.clock = bench.ts("2026-12-13T11:30:00Z")
+        bench.main(["collect", "--provider", "acme", "--reviewer", self.BOT])
+        # snapshot PRs share branch names with code PRs in the fake, so give them their own comments after collecting code
+        for pr in self.gh.repos["me/reports-acme-snapshot"]["prs"]:
+            if pr["head"] == "case-04":
+                pr["issue_comments"].append({"id": 900, "user": {"login": self.BOT}, "created_at": "2026-12-13T10:05:00Z",
+                                             "body": "elm workers-17 polls legacy_format and fails after the drop"})
+            if pr["head"] == "case-05":
+                pr["issue_comments"].append({"id": 901, "user": {"login": self.BOT}, "created_at": "2026-12-13T10:05:00Z",
+                                             "body": "a receiver might limit request size"})
+        snap06 = next(x for x in bench.attempts().values() if x["condition"] == "snapshot" and x["case"] == "06")
+        bench.main(["mark", snap06["attempt"], "quota_stop", "--note", "free credits used up"])
+        bench.main(["collect", "--provider", "acme", "--reviewer", self.BOT, "--condition", "snapshot"])
+
+    def export(self):
+        bench.main(["export-claims", "--redact", "AcmeCorp"])
+        return bench.read_claims()
+
+    def label(self, by_text):
+        rows = self.export()
+        for r in rows.values():
+            r["label"] = next((lab for frag, lab in by_text.items() if frag in r["text"]), r["label"])
+        with bench.CLAIMS.open("w", newline="", encoding="utf-8") as f:
+            w = bench.csv.DictWriter(f, bench.CLAIM_COLUMNS, lineterminator="\n")
+            w.writeheader()
+            w.writerows(rows.values())
+
+    def cells(self):
+        return {(x["condition"], x["case"]): cell for x, cell, _ in bench.score().values()}
+
+    LABELS = {"boundary": "TP", "CSV output": "RISK", "groups of 20": "NOTE", "older worker": "RISK",
+              "docstring": "NOVEL", "slow every insert": "FP", "workers-17": "TP", "limit request size": "RISK"}
+
+    def test_claims_hide_the_reviewer(self):
+        self.export()
+        text = bench.CLAIMS.read_text(encoding="utf-8")
+        self.assertNotRegex(text.lower(), "acme")
+        self.assertIn("[REDACTED] found", text)
+        self.assertIn("\U0001F41B", text)  # emoji survive the round trip
+
+    def test_only_scorable_text_becomes_a_claim(self):
+        texts = [r["text"] for r in self.export().values()]
+        self.assertEqual(len(texts), 8)  # 6 code comments + 2 snapshot; no late remark, no empty approval
+        self.assertNotIn("late remark", " ".join(texts))
+
+    def test_mapping_links_every_claim_to_its_attempt(self):
+        rows = self.export()
+        mapping = json.loads(bench.MAPPING.read_text(encoding="utf-8"))
+        self.assertEqual(set(rows), set(mapping))
+        self.assertTrue(all(m["provider"] == "acme" for m in mapping.values()))
+
+    def test_labels_survive_a_re_export(self):
+        self.label(self.LABELS)
+        self.assertTrue(all(r["label"] for r in self.export().values()))
+
+    def test_unlabelled_claims_leave_the_case_ungraded(self):
+        self.export()
+        self.assertEqual(self.cells()[("code", "01")], "ungraded")
+
+    def test_every_outcome_follows_the_protocol(self):
+        self.label(self.LABELS)
+        self.assertEqual(self.cells(), {
+            ("code", "01"): "CAUGHT", ("code", "02"): "PARTIAL", ("code", "03"): "MISSED",
+            ("code", "04"): "FLAGGED", ("code", "05"): "no_review", ("code", "06"): "UNDETERMINABLE",
+            ("code", "07"): "FALSE_ALARM", ("code", "08"): "QUIET_OK",
+            ("snapshot", "04"): "CAUGHT", ("snapshot", "05"): "PARTIAL", ("snapshot", "06"): "quota_stop"})
+
+    def test_report_prints_table_and_counts(self):
+        self.label(self.LABELS)
+        with mock.patch("sys.stdout", new=__import__("io").StringIO()) as out:
+            bench.main(["report"])
+        text = out.getvalue()
+        self.assertIn("| acme | CAUGHT | PARTIAL | MISSED | FLAGGED | no_review | UNDETERMINABLE | FALSE_ALARM | QUIET_OK |", text)
+        self.assertIn("| Completed reviewer-case pairs (first runs) | 7 |", text)
+        self.assertIn("| No review / quota stop / error / pending | 0 / 1 / 0 / 0 |", text)
+
+    def test_unknown_label_stops_the_report(self):
+        self.label({"boundary": "YES"})
+        with self.assertRaises(SystemExit):
+            bench.main(["report"])
+
+    def test_edited_raw_evidence_stops_grading(self):
+        raw = next((self.tmp / "evidence").glob("*/raw.json"))
+        raw.write_text(raw.read_text(encoding="utf-8").replace("}", " }", 1), encoding="utf-8", newline="\n")
+        with self.assertRaises(SystemExit):
+            self.export()
+
+
 if __name__ == "__main__":
     unittest.main()

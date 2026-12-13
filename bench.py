@@ -4,13 +4,17 @@
                          [--repeat N] [--settings "plan, model, learning off"]
     python bench.py collect --provider NAME --reviewer 'BOT_LOGIN[bot]' [--condition code|snapshot]
     python bench.py mark ATTEMPT_ID quota_stop|error|completed_quiet --note "why"
+    python bench.py export-claims [--redact WORD ...]     # then fill label + reason in grading/claims.csv
+    python bench.py report
 
 Every action is appended to ledger/events.jsonl. Re-running a command is safe: finished work is skipped.
 Rules: docs/protocol.md. Decisions: decision.md.
 """
 
 import argparse
+import csv
 import hashlib
+import re
 import json
 import subprocess
 import sys
@@ -22,6 +26,11 @@ ROOT = Path(__file__).resolve().parent
 LEDGER = ROOT / "ledger" / "events.jsonl"
 PINS = ROOT / "cases" / "pins.json"
 EVIDENCE = ROOT / "evidence"
+CLAIMS = ROOT / "grading" / "claims.csv"
+MAPPING = ROOT / "grading" / "mapping.json"
+KEY = ROOT / "key" / "key.json"
+LABELS = ("TP", "RISK", "NOVEL", "FP", "DUP", "NOTE")
+CLAIM_COLUMNS = ["claim", "case", "condition", "kind", "where", "text", "label", "reason"]
 SNAPSHOT_CASES = ("04", "05", "06")
 WINDOW_MIN = 60   # review window, from the PR's creation time on GitHub
 GRACE_MIN = 5     # wait this long after the window before finalizing, so GitHub's API has caught up
@@ -60,12 +69,12 @@ def sha256(text):
 def events():
     if not LEDGER.exists():
         return []
-    return [json.loads(line) for line in LEDGER.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in LEDGER.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def log(**ev):
     LEDGER.parent.mkdir(exist_ok=True)
-    with LEDGER.open("a", newline="\n") as f:
+    with LEDGER.open("a", newline="\n", encoding="utf-8") as f:
         f.write(json.dumps({"at": now(), **ev}) + "\n")
 
 
@@ -81,6 +90,8 @@ def attempts():
             out[e["attempt"]] = {**e, "state": "open"}
         elif e["event"] in ("collected", "marked") and e["attempt"] in out:
             out[e["attempt"]]["state"] = e["state"]
+            if e["event"] == "collected":
+                out[e["attempt"]]["collected"] = e
     return out
 
 
@@ -88,7 +99,7 @@ def attempts():
 
 def load_pins():
     """Return pins after checking local upstream refs and case text still match them."""
-    pins = json.loads(PINS.read_text())
+    pins = json.loads(PINS.read_text(encoding="utf-8"))
     refs = ["base"] + list(pins["cases"])
     if any(run("git", "rev-parse", "--verify", "-q", f"refs/upstream/pilot/{r}", check=False)[0] for r in refs):
         run("git", "fetch", "-q", pins["upstream"], "+refs/heads/pilot/*:refs/upstream/pilot/*")
@@ -106,10 +117,10 @@ def load_pins():
 
 def pr_text(case, condition):
     d = ROOT / "cases" / case
-    title = (d / "title.txt").read_text().strip()
-    body = (d / "body.md").read_text().strip()
+    title = (d / "title.txt").read_text(encoding="utf-8").strip()
+    body = (d / "body.md").read_text(encoding="utf-8").strip()
     if condition == "snapshot":
-        body += "\n\n" + (d / "evidence.md").read_text().strip()
+        body += "\n\n" + (d / "evidence.md").read_text(encoding="utf-8").strip()
     return title, body + "\n"
 
 
@@ -162,7 +173,7 @@ def cmd_open(a):
         pr, recovered = find_pr(repo, branch), True
         if pr is None:
             run("git", "push", "-q", url, f"{head}:refs/heads/{branch}")
-            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, newline="\n") as f:
+            with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, newline="\n", encoding="utf-8") as f:
                 f.write(body)
             run("gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title, "--body-file", f.name)
             Path(f.name).unlink()
@@ -228,7 +239,7 @@ def cmd_collect(a):
         folder = EVIDENCE / x["attempt"]
         folder.mkdir(parents=True, exist_ok=True)
         data = json.dumps(raw, indent=1, sort_keys=True) + "\n"
-        (folder / "raw.json").write_text(data, newline="\n")
+        (folder / "raw.json").write_text(data, newline="\n", encoding="utf-8")
         late = len(reviewer_items(raw, a.reviewer)) - len(items)
         log(event="collected", attempt=x["attempt"], state=state, reviewer=a.reviewer, items=len(items),
             late_items=late, first_response_at=items[0]["at"] if items else None, deadline=deadline.isoformat(),
@@ -243,6 +254,126 @@ def cmd_mark(a):
         raise Stop(f"no attempt {a.attempt} in the ledger")
     log(event="marked", attempt=a.attempt, state=a.state, previous=all_attempts[a.attempt]["state"], note=a.note)
     print(f"{a.attempt}: {all_attempts[a.attempt]['state']} -> {a.state}")
+
+
+# ---------- grading: blind claims file, then outcomes computed from labels + key ----------
+
+def read_raw(x):
+    """The saved raw review for a collected attempt, after checking it still matches its ledger hash."""
+    c = x["collected"]
+    data = (EVIDENCE / x["attempt"] / "raw.json").read_text(encoding="utf-8")
+    if sha256(data) != c["raw_sha256"]:
+        raise Stop(f"{c['raw']} no longer matches the SHA-256 in the ledger")
+    return json.loads(data)
+
+
+def read_claims():
+    if not CLAIMS.exists():
+        return {}
+    with CLAIMS.open(newline="", encoding="utf-8") as f:
+        return {r["claim"]: r for r in csv.DictReader(f)}
+
+
+def cmd_export_claims(a):
+    old, mapping, rows = read_claims(), {}, []
+    for x in attempts().values():
+        if x["state"] != "completed":
+            continue
+        c = x["collected"]
+        words = sorted({x["provider"], c["reviewer"], c["reviewer"].removesuffix("[bot]"), *a.redact}, key=len, reverse=True)
+        hide = re.compile("|".join(re.escape(w) for w in words if w), re.IGNORECASE)
+        for item in reviewer_items(read_raw(x), c["reviewer"], ts(c["deadline"])):
+            if not item["body"].strip():
+                continue  # e.g. a bare approval: a response, but nothing to label
+            cid = hashlib.sha1(f"{x['attempt']}|{item['kind']}|{item['id']}".encode()).hexdigest()[:8]
+            mapping[cid] = {"attempt": x["attempt"], "provider": x["provider"], "item": item["id"]}
+            prev = old.get(cid, {})
+            rows.append({"claim": cid, "case": x["case"], "condition": x["condition"], "kind": item["kind"],
+                         "where": f"{item['path']}:{item['line']}" if item["path"] else "",
+                         "text": hide.sub("[REDACTED]", item["body"].strip()),
+                         "label": prev.get("label", ""), "reason": prev.get("reason", "")})
+    rows.sort(key=lambda r: r["claim"])  # hash order: reviewers are interleaved, not grouped
+    CLAIMS.parent.mkdir(exist_ok=True)
+    with CLAIMS.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, CLAIM_COLUMNS, lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+    MAPPING.write_text(json.dumps(mapping, indent=1, sort_keys=True) + "\n", newline="\n", encoding="utf-8")
+    kept = sum(1 for r in rows if r["label"])
+    print(f"{len(rows)} claims in {CLAIMS.name} ({kept} already labelled); "
+          f"mapping in {MAPPING.name} -- don't open it until labelling is done")
+
+
+def outcome(key_case, condition, labels):
+    """Protocol section 5, mechanically."""
+    if key_case["defect"] is None:
+        return "FALSE_ALARM" if "FP" in labels else "QUIET_OK"
+    if key_case["determinable"].get(condition, False):
+        return "CAUGHT" if "TP" in labels else "PARTIAL" if "RISK" in labels else "MISSED"
+    return "FLAGGED" if {"TP", "RISK"} & set(labels) else "UNDETERMINABLE"
+
+
+def score():
+    """attempt_id -> (attempt, cell text, labels). Fails if a label is not one of LABELS."""
+    key = json.loads(KEY.read_text(encoding="utf-8"))["cases"]
+    claims = read_claims()
+    mapping = json.loads(MAPPING.read_text(encoding="utf-8")) if MAPPING.exists() else {}
+    by_attempt = {}
+    for cid, row in claims.items():
+        if row["label"] and row["label"] not in LABELS:
+            raise Stop(f"claim {cid}: label {row['label']!r} is not one of {', '.join(LABELS)}")
+        by_attempt.setdefault(mapping[cid]["attempt"], []).append(row["label"])
+    out = {}
+    for aid, x in attempts().items():
+        labels = by_attempt.get(aid, [])
+        state = x["state"]
+        if state == "open":
+            cell = "pending"
+        elif state == "completed" and "" in labels:
+            cell = "ungraded"
+        elif state in ("completed", "completed_quiet"):
+            cell = outcome(key[x["case"]], x["condition"], labels)
+        else:
+            cell = state  # no_review, quota_stop, error: shown, never scored
+        out[aid] = (x, cell, labels)
+    return out
+
+
+def cmd_report(a):
+    scored = score()
+    cases = {"code": [f"{i:02d}" for i in range(1, 9)], "snapshot": list(SNAPSHOT_CASES)}
+    done = ("completed", "completed_quiet")
+    lines = []
+    for cond, cols in cases.items():
+        rows = {}
+        for x, cell, _ in scored.values():
+            if x["condition"] == cond:
+                rows.setdefault((x["provider"], x["repeat"]), {})[x["case"]] = cell
+        if not rows:
+            continue
+        lines += [f"### Condition: {cond}", "", "| Reviewer | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+        for (prov, rep), cells in sorted(rows.items()):
+            name = prov + (f" (repeat {rep})" if rep else "")
+            lines.append(f"| {name} | " + " | ".join(cells.get(c, "not attempted") for c in cols) + " |")
+        xs = [x for x, _, _ in scored.values() if x["condition"] == cond]
+        first = [x for x in xs if x["repeat"] == 0 and x["state"] in done]
+        count = lambda s: sum(1 for x in xs if x["state"] == s)
+        lines += ["", "| Count | Value |", "|---|---|",
+                  f"| Distinct reviewers with a completed review | {len({x['provider'] for x in first})} |",
+                  f"| Distinct cases with a completed review | {len({x['case'] for x in first})} |",
+                  f"| Completed reviewer-case pairs (first runs) | {len(first)} |",
+                  f"| Completed repeats | {sum(1 for x in xs if x['repeat'] and x['state'] in done)} |",
+                  f"| No review / quota stop / error / pending | {count('no_review')} / {count('quota_stop')} / "
+                  f"{count('error')} / {count('open')} |", ""]
+    per = {}
+    for x, _, labels in scored.values():
+        for lab in labels:
+            per.setdefault(x["provider"], dict.fromkeys(LABELS + ("unlabelled",), 0))[lab or "unlabelled"] += 1
+    if per:
+        lines += ["### Labels per reviewer (all cases, all conditions)", "",
+                  "| Reviewer | " + " | ".join(LABELS) + " | unlabelled |", "|---" * (len(LABELS) + 2) + "|"]
+        lines += [f"| {p} | " + " | ".join(str(n) for n in c.values()) + " |" for p, c in sorted(per.items())]
+    print("\n".join(lines) if lines else "nothing opened yet")
 
 
 def main(argv=None):
@@ -266,6 +397,10 @@ def main(argv=None):
     m.add_argument("state", choices=MARK_STATES)
     m.add_argument("--note", required=True)
     m.set_defaults(f=cmd_mark, cases=[])
+    e = s.add_parser("export-claims", help="write grading/claims.csv with reviewer names hidden")
+    e.add_argument("--redact", nargs="*", default=[], help="extra words to hide, e.g. product names")
+    e.set_defaults(f=cmd_export_claims, cases=[])
+    s.add_parser("report", help="print outcomes and counts").set_defaults(f=cmd_report, cases=[])
     a = p.parse_args(argv)
     if a.cases is None:
         a.cases = list(SNAPSHOT_CASES) if a.condition == "snapshot" else [f"{i:02d}" for i in range(1, 9)]

@@ -186,3 +186,45 @@ came first. Pushing it gives a GitHub timestamp as well.
 on `1981d0e` was checked here (run 49078219985: success) before building on it.
 
 **Next:** grading. Export claims blind, label them, compute outcomes and the report table. Then choose the first two reviewers.
+
+---
+
+## Step 5 — Blind grading and the report (2026-12-13)
+
+**What:**
+
+- `bench.py export-claims [--redact WORD ...]`: turns every scored comment into one row of `grading/claims.csv` (claim ID, case,
+  condition, kind, file:line, text, then empty `label` and `reason` for the grader). Writes `grading/mapping.json` (claim → attempt and
+  reviewer) separately.
+- `bench.py report`: computes each attempt's outcome from labels + `key/key.json`, and prints the table, the counts and labels per
+  reviewer.
+- 9 new tests (29 in total) with a made-up reviewer whose comments produce every outcome in protocol section 5.
+- CI now also runs the harness tests and `key/verify.py` on every push and PR.
+- All file reads and writes in `bench.py` are UTF-8, so emoji in reviews work on Windows.
+
+**Decisions and why:**
+
+1. **What the grader sees:** case and condition (needed to apply the key's `tp_requires`), file:line and text. **Not shown:** which
+   reviewer it was. The provider name, the bot login (with and without `[bot]`) and any `--redact` words become `[REDACTED]`.
+2. **Rows are sorted by claim ID,** a hash, so one reviewer's comments are spread through the file instead of grouped together.
+3. **Claim IDs are stable** (`sha1(attempt|kind|comment id)`). Re-exporting after new reviews keeps every label already written.
+4. **Only scored text becomes a claim:** the reviewer's own items within the window, with text. A bare approval is a response with
+   nothing to label, and late comments are in the raw file but not here.
+5. **Grading refuses edited evidence.** `export-claims` re-checks each `raw.json` against its SHA-256 in the ledger.
+6. **One blank label makes the whole attempt `ungraded`,** so a half-graded review never shows up as a result.
+   (The first attempt had this bug.)
+7. **A label outside TP/RISK/NOVEL/FP/DUP/NOTE stops the report,** so a typo can't silently count as "no TP".
+8. **The report shows every cell:** `pending`, `no_review`, `quota_stop`, `error` and `not attempted` stay visible; only completed
+   reviews get an outcome. The counts give distinct reviewers, distinct cases, completed pairs and repeats separately, as the
+   challenge asks.
+9. **CI re-proves the key on every push.** If anyone changes the app or a case so the key stops being true, the build fails.
+
+**Known limit:** blinding hides names, not writing style. A grader who has read a reviewer's output before may recognise it. A second
+reader for ambiguous labels is still planned (protocol section 7).
+
+**Alternatives considered:**
+
+- Hiding the case number as well. Rejected: the grader can't apply the key without knowing the case.
+- A spreadsheet or web form for labelling. Rejected for now: a CSV is diffable in git, so every label change has a history.
+
+**Next:** choose the first two reviewers, check their free plans cover private repos, and run them.
