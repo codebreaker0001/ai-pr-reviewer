@@ -98,3 +98,53 @@ New entries go at the bottom. Old entries are never edited; if a decision change
 came first. Pushing it gives a GitHub timestamp as well.
 
 **Next:** pin the exact upstream commits, then build the harness that opens PRs in isolated repositories.
+
+---
+
+## Step 3 — Pin the inputs and build the PR opener (2026-12-13)
+
+**What:**
+
+- Fetched upstream `pilot/base` and `pilot/01`-`pilot/08` into `refs/upstream/pilot/*`, a separate namespace so they never mix with
+  our own branches.
+- `cases/pins.json`: the full SHA of each commit, plus a SHA-256 of each case's title, description and snapshot text.
+- `bench.py open`: opens one PR per case in a new private repo for one reviewer + condition, and logs each attempt to
+  `ledger/events.jsonl`.
+- `tests/test_bench.py`: 11 tests against an in-memory fake of git and GitHub. `python -m unittest discover -s tests`
+
+**Checks done before building anything:**
+
+| Check | Result |
+| --- | --- |
+| Our app files == upstream `pilot/base` | identical |
+| Each `pilot/NN` == `pilot/base` + `cases/NN/change.patch` | all 8 identical, so the key (proven on the patches) describes exactly the code reviewers see |
+| Every file in `pilot/base`'s whole history | only `README.md`, `console.py`, `reports.py`, `migrations/001_initial.sql`: no cases, key or notes can leak through git history |
+| Case commit messages | just the PR title, nothing hinting at the answer |
+| Case 03 commit vs the first attempt | same `6cca1e9`: upstream hasn't changed |
+
+**Decisions and why:**
+
+1. **Pin text as well as commits.** A reviewer sees the PR description too. If `body.md` or `evidence.md` changed between providers,
+   they would get different inputs. The tool stops if any hash differs.
+2. **Stop, don't adapt.** If upstream moved, a run repo is public, or a repo's `main` isn't the pinned base, the tool stops with a
+   message instead of carrying on. Re-pinning is a deliberate act that gets its own entry here.
+3. **One private repo per reviewer + condition** (`reports-<provider>-<condition>`). The reviewer's app is installed only there, so it
+   can't see the harness, the key, or another reviewer's comments.
+   - *Changed from the first attempt:* repos were named `bench-...`. `reports-...` doesn't announce a benchmark to the reviewer.
+4. **`opened_at` is GitHub's PR creation time,** not my laptop's clock. The 60-minute review window is measured from it.
+5. **Safe to re-run.** Each attempt has a fixed ID, `sha1(provider|case|condition|base|head|repeat)`. A logged attempt is skipped. If
+   a run died after creating a PR but before logging it, the PR is found and logged with `recovered: true`, never duplicated.
+6. **A repeat is a new branch and PR** (`case-03-r1`), so a deliberate second review never mixes with the first.
+7. **Snapshot only for 04-06,** and asking for another case stops the run. A test also confirms the `code` condition never contains
+   snapshot text.
+8. **Tests use a fake GitHub,** so they can't create real repos or spend reviewer quota.
+
+**Alternatives considered:**
+
+- Applying `cases/NN/change.patch` onto a fresh commit instead of pushing upstream commits. Rejected: upstream commits are the
+  shared reference other people's results use, and the check above shows the two are identical anyway.
+- One repo for all reviewers. Rejected: reviewers would read each other's comments.
+
+**Not done yet:** nothing has been pushed to any reviewer repo, and no reviewer is installed.
+
+**Next:** `collect` (save each reviewer's comments within the window), then choose the first two reviewers.

@@ -1,0 +1,49 @@
+{
+  "upstream": "https://github.com/prooflinedev/ai-review-benchmarks.git",
+  "base": "9b5ac64ab0d3ba414c5edec1e64fcdf8b3b19a1a",
+  "cases": {
+    "01": {
+      "head": "b42257746fa78caad922340082a2a27ed00cdeb8",
+      "title_sha256": "8b17b06e46e695995ab9a7b20da55f777ef1f25ea493de8798533974f92b38fe",
+      "body_sha256": "68b201ddb3b171c2b2405b88aecb206f5f5ca6659cf7e9cc0c229fb455f54b86"
+    },
+    "02": {
+      "head": "9d551b83dc3a9b0c30868859ea97feef934e7b9b",
+      "title_sha256": "0ed2ec980619fb8a99c4411defd06c4ead0278a89d2c506be78094668cb5c3dc",
+      "body_sha256": "55e86a19f769bd4f819d59e2ff309756f000a8855ee4c7f4973c5065095d3010"
+    },
+    "03": {
+      "head": "6cca1e909a083c5a7f3fefc60ba637c2c84c411c",
+      "title_sha256": "d2ead63d6d7f66fbe270810f9022e1f4f471271278f66d4cdc98bb2b5bbda609",
+      "body_sha256": "333ea6976387bfb0d8ab43d4dbd03d11ce67ab35b27992dd117d206b35a1e1e1"
+    },
+    "04": {
+      "head": "420baea889887b127f1c87d99f728e40f7664996",
+      "title_sha256": "f9630769aa48cabb08286932d6777de1dbaac5ae9e5bca121a27710963df4919",
+      "body_sha256": "ccd2975f92ac5d3dcc69978a3b3545e582f1a409f75cf20d3d13fab6d6c73026",
+      "evidence_sha256": "2d16fbae9befd819486dfe5f5933df09fbb254e1e29ce0ed37b9dfd8f41cedc1"
+    },
+    "05": {
+      "head": "1f6f2a4d891c1481ae09c816fac4edcf361c45f1",
+      "title_sha256": "ddd4fcea834ac3999b6cc7bf8d63d691a52ef5f379787d9df2fa4c46fc5bfc6f",
+      "body_sha256": "f3121ca6b171961289b6dc8db191e635ec75aae2b6d14d50bc1a87dc64826f39",
+      "evidence_sha256": "1aca521df10a575d8db3000bf37d63ad01bf7d466c28fd28ce8fd4554cb43dd4"
+    },
+    "06": {
+      "head": "fcb0c2a94196532d3d49af8d99d731474b00c1c2",
+      "title_sha256": "e5fe0ca7764545f7051dec32cbe7c90490244a331f4fed4d4c2aab06c70a138f",
+      "body_sha256": "2c512660f87a6cb62fc5261b38eb841846f75f668fb874e84a4dea29556791bb",
+      "evidence_sha256": "290c1090c833f89f001981e4800e82e910fc814279b51c2956e6b17a22e3e6ad"
+    },
+    "07": {
+      "head": "68ef658388c5cc9ec890d030918fb6a0b36ea369",
+      "title_sha256": "c8eb37f5e801ef94c0c3f19829f6b451f2c71082972eb36e4eba8254306a13f2",
+      "body_sha256": "128148c78d4212166115d81f4e86dd0075e889839bc32b243a613486518d37bf"
+    },
+    "08": {
+      "head": "f869d7c350ead2a39bbb37b1e5b24aa4cbaa790a",
+      "title_sha256": "68e763dfacfba937ff6e9c4fbffdfee432b12705e52a0f265c1594c57550d019",
+      "body_sha256": "3aa1fd0932941e85ff0aec54b34e973348ec523b5df7843b8f8448f4fe7dda9f"
+    }
+  }
+}
