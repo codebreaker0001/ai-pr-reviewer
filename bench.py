@@ -2,6 +2,8 @@
 
     python bench.py open --provider NAME --owner GITHUB_USER [--condition code|snapshot] [--cases 01 02 ...]
                          [--repeat N] [--settings "plan, model, learning off"]
+    python bench.py collect --provider NAME --reviewer 'BOT_LOGIN[bot]' [--condition code|snapshot]
+    python bench.py mark ATTEMPT_ID quota_stop|error|completed_quiet --note "why"
 
 Every action is appended to ledger/events.jsonl. Re-running a command is safe: finished work is skipped.
 Rules: docs/protocol.md. Decisions: decision.md.
@@ -13,13 +15,17 @@ import json
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 LEDGER = ROOT / "ledger" / "events.jsonl"
 PINS = ROOT / "cases" / "pins.json"
+EVIDENCE = ROOT / "evidence"
 SNAPSHOT_CASES = ("04", "05", "06")
+WINDOW_MIN = 60   # review window, from the PR's creation time on GitHub
+GRACE_MIN = 5     # wait this long after the window before finalizing, so GitHub's API has caught up
+MARK_STATES = ("quota_stop", "error", "completed_quiet")
 
 
 class Stop(Exception):
@@ -33,8 +39,16 @@ def run(*cmd, input=None, check=True):
     return p.stdout.strip() if check else (p.returncode, p.stdout.strip())
 
 
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return utcnow().isoformat(timespec="seconds")
+
+
+def ts(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def sha256(text):
@@ -57,6 +71,17 @@ def log(**ev):
 
 def attempt_id(provider, case, condition, base, head, repeat):
     return hashlib.sha1(f"{provider}|{case}|{condition}|{base}|{head}|{repeat}".encode()).hexdigest()[:12]
+
+
+def attempts():
+    """attempt_id -> its 'opened' event plus 'state' (latest terminal event, or 'open')."""
+    out = {}
+    for e in events():
+        if e["event"] == "opened":
+            out[e["attempt"]] = {**e, "state": "open"}
+        elif e["event"] in ("collected", "marked") and e["attempt"] in out:
+            out[e["attempt"]]["state"] = e["state"]
+    return out
 
 
 # ---------- inputs: pinned commits and pinned PR text ----------
@@ -150,6 +175,76 @@ def cmd_open(a):
         print(f"{case}: {'recovered' if recovered else 'opened'} {pr['url']} ({aid})")
 
 
+# ---------- collect: save everything, score only the reviewer's own items inside the window ----------
+
+def gh_list(path):
+    pages = json.loads(run("gh", "api", "--paginate", "--slurp", path) or "[]")
+    return [item for page in pages for item in page]
+
+
+def fetch_pr(repo, number):
+    base = f"repos/{repo}"
+    return {"pull": json.loads(run("gh", "api", f"{base}/pulls/{number}")),
+            "issue_comments": gh_list(f"{base}/issues/{number}/comments"),
+            "review_comments": gh_list(f"{base}/pulls/{number}/comments"),
+            "reviews": gh_list(f"{base}/pulls/{number}/reviews")}
+
+
+def reviewer_items(raw, reviewer, deadline=None):
+    """The reviewer's posted comments and submitted reviews, oldest first; only those created by `deadline` if given."""
+    items = []
+    for kind, key, when in (("comment", "issue_comments", "created_at"),
+                            ("inline", "review_comments", "created_at"),
+                            ("review", "reviews", "submitted_at")):
+        for x in raw[key]:
+            if (x.get("user") or {}).get("login") != reviewer or not x.get(when):
+                continue  # someone else, or a draft review that was never submitted
+            if deadline and ts(x[when]) > deadline:
+                continue
+            items.append({"kind": kind, "id": x["id"], "at": x[when], "body": x.get("body") or "",
+                          "path": x.get("path"), "line": x.get("line"), "state": x.get("state")})
+    return sorted(items, key=lambda i: (i["at"], i["id"]))
+
+
+def cmd_collect(a):
+    todo = [x for x in attempts().values()
+            if x["provider"] == a.provider and x["condition"] == a.condition and x["state"] == "open"]
+    if not todo:
+        print("nothing open for this provider and condition")
+    for x in sorted(todo, key=lambda x: x["case"]):
+        deadline = ts(x["opened_at"]) + timedelta(minutes=WINDOW_MIN)
+        raw = fetch_pr(x["repo"], x["pr"])
+        items = reviewer_items(raw, a.reviewer, deadline)
+        label = f"{x['case']} ({x['attempt']})"
+        if utcnow() < deadline + timedelta(minutes=GRACE_MIN):
+            final_at = (deadline + timedelta(minutes=GRACE_MIN)).isoformat(timespec="minutes")
+            print(f"{label}: {len(items)} reviewer item(s) so far; final after {final_at}")
+            continue
+        pull = raw["pull"]
+        if pull["head"]["sha"] != x["head"] or pull["base"]["sha"] != x["base"]:
+            state, reason = "error", f"PR is head {pull['head']['sha'][:12]} / base {pull['base']['sha'][:12]}, not the pinned commits"
+        else:
+            state, reason = ("completed" if items else "no_review"), ""
+        folder = EVIDENCE / x["attempt"]
+        folder.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(raw, indent=1, sort_keys=True) + "\n"
+        (folder / "raw.json").write_text(data, newline="\n")
+        late = len(reviewer_items(raw, a.reviewer)) - len(items)
+        log(event="collected", attempt=x["attempt"], state=state, reviewer=a.reviewer, items=len(items),
+            late_items=late, first_response_at=items[0]["at"] if items else None, deadline=deadline.isoformat(),
+            raw=f"evidence/{x['attempt']}/raw.json", raw_sha256=sha256(data), reason=reason)
+        print(f"{label}: {state}, {len(items)} item(s){f', {late} after the window (not scored)' if late else ''}"
+              f"{f' -- {reason}' if reason else ''}")
+
+
+def cmd_mark(a):
+    all_attempts = attempts()
+    if a.attempt not in all_attempts:
+        raise Stop(f"no attempt {a.attempt} in the ledger")
+    log(event="marked", attempt=a.attempt, state=a.state, previous=all_attempts[a.attempt]["state"], note=a.note)
+    print(f"{a.attempt}: {all_attempts[a.attempt]['state']} -> {a.state}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(required=True, dest="command")
@@ -161,6 +256,16 @@ def main(argv=None):
     o.add_argument("--repeat", type=int, default=0)
     o.add_argument("--settings", default="")
     o.set_defaults(f=cmd_open)
+    c = s.add_parser("collect", help="save reviews; finalize attempts whose window has ended")
+    c.add_argument("--provider", required=True, type=str.lower)
+    c.add_argument("--reviewer", required=True, help="the reviewer bot's GitHub login, e.g. 'name[bot]'")
+    c.add_argument("--condition", choices=["code", "snapshot"], default="code")
+    c.set_defaults(f=cmd_collect, cases=[])
+    m = s.add_parser("mark", help="record a terminal state by hand")
+    m.add_argument("attempt")
+    m.add_argument("state", choices=MARK_STATES)
+    m.add_argument("--note", required=True)
+    m.set_defaults(f=cmd_mark, cases=[])
     a = p.parse_args(argv)
     if a.cases is None:
         a.cases = list(SNAPSHOT_CASES) if a.condition == "snapshot" else [f"{i:02d}" for i in range(1, 9)]

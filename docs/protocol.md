@@ -81,3 +81,12 @@ FP and NOVEL are also **counted across all cases** for each reviewer, so a revie
   before it is run, is planned to probe this.
 - There is one grader. A second reader for ambiguous labels will be asked for if one is available; if not, that is reported.
 - One review per attempt gives observations, not rates. Repeats are run where free quota allows.
+
+## Amendments
+
+**2026-12-13, before any reviewer was installed or run.** Section 3 said an attempt completes after 10 quiet minutes *or* at the end
+of the window. Replaced by: an attempt is finalized only after the 60-minute window plus a 5-minute grace period, and it is scored on
+exactly the reviewer's items created within the window. Reason: with the 10-minute rule, the result depended on when `collect` happened
+to run, because a comment posted after a quiet gap but still inside the window could be missed. Also clarified: a submitted review
+with no text (for example a bare approval) is a response, so the attempt is `completed`, not `no_review`; and a PR whose head or base no
+longer matches the pinned commits is recorded as `error`.

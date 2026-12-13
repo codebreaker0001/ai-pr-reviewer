@@ -148,3 +148,41 @@ came first. Pushing it gives a GitHub timestamp as well.
 **Not done yet:** nothing has been pushed to any reviewer repo, and no reviewer is installed.
 
 **Next:** `collect` (save each reviewer's comments within the window), then choose the first two reviewers.
+
+---
+
+## Step 4 — Collect reviews and record non-reviews (2026-12-13)
+
+**What:**
+
+- `bench.py collect --provider NAME --reviewer 'BOT[bot]'`: for every open attempt, downloads the PR's comments, inline comments and
+  reviews from GitHub. After the window ends it saves them to `evidence/<attempt>/raw.json` and logs the result.
+- `bench.py mark ATTEMPT quota_stop|error|completed_quiet --note "..."`: records an outcome by hand, always with a reason.
+- 9 new tests (20 in total), using a fake GitHub and a controllable clock.
+- Amendment to `docs/protocol.md` section 3, dated, with the reason.
+
+**Decisions and why:**
+
+1. **Finalize only after the window (60 min) plus 5 minutes' grace.** The result must not depend on when someone runs `collect`.
+   Running it early only prints progress. A test runs `collect` three days late and gets the same result.
+   - *Changed from the first attempt:* it finished an attempt after 10 quiet minutes, so a slow reviewer's later comment could be lost.
+     This is the only rule change since the protocol was written, made before any review ran, and recorded as an amendment.
+2. **Only the named reviewer bot counts** (`--reviewer`). A person's "please review" is saved but never scored.
+3. **Save everything, score a subset.** `raw.json` holds every comment from everyone, including late ones, so a grader can always see
+   what was left out and why. Its SHA-256 goes in the ledger.
+4. **Late items are counted separately** (`late_items`), never scored, so a reviewer that took longer than the window is visible.
+5. **Draft reviews are skipped** (no submit time yet). In the first attempt they crashed collection.
+6. **A bare approval is `completed`,** not `no_review`. It is a response; it just has nothing to label.
+7. **Commits are re-checked at collection.** If the PR's head or base moved, the attempt is `error`, because the reviewer may have
+   seen different code.
+8. **Hand-marked states need a note** and record the previous state, so every manual override can be explained.
+
+**Alternatives considered:**
+
+- Keeping the 10-quiet-minutes rule to save waiting time. Rejected: the time saved isn't worth results that depend on timing.
+- Saving only the reviewer's comments. Rejected: then nobody could check what was filtered out.
+
+**Process note:** this step was started from a message sent by another Claude session on the user's behalf. Its claim that CI passed
+on `1981d0e` was checked here (run 49078219985: success) before building on it.
+
+**Next:** grading. Export claims blind, label them, compute outcomes and the report table. Then choose the first two reviewers.

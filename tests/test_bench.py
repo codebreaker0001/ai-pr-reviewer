@@ -65,9 +65,22 @@ class FakeGitHub:
             r["prs"].append({"number": n, "url": f"https://github.com/{repo}/pull/{n}", "head": head,
                              "createdAt": f"2026-12-13T10:00:{self.clock:02d}Z", "headRefOid": r["branches"][head],
                              "baseRefName": c[c.index("--base") + 1], "title": c[c.index("--title") + 1],
-                             "body": Path(c[c.index("--body-file") + 1]).read_text()})
+                             "body": Path(c[c.index("--body-file") + 1]).read_text(),
+                             "base_sha": r["branches"]["main"], "issue_comments": [], "review_comments": [], "reviews": []})
             return ""
+        if c[:2] == ["gh", "api"]:
+            parts = c[-1].split("/")  # repos/OWNER/NAME/(pulls|issues)/N[/kind]
+            pr = self.repos["/".join(parts[1:3])]["prs"][int(parts[4]) - 1]
+            if len(parts) == 5:
+                return json.dumps({"head": {"sha": pr["headRefOid"]}, "base": {"sha": pr["base_sha"]}})
+            key = {"issues/comments": "issue_comments", "pulls/comments": "review_comments", "pulls/reviews": "reviews"}
+            return json.dumps([pr[key[f"{parts[3]}/{parts[5]}"]]])  # --slurp: a list of pages
         raise AssertionError(f"unexpected command {c}")
+
+    def post(self, case, kind, login, at, body="", **extra):
+        pr = next(p for r in self.repos.values() for p in r["prs"] if p["head"] == f"case-{case}")
+        when = "submitted_at" if kind == "reviews" else "created_at"
+        pr[kind].append({"id": len(pr[kind]) + 100, "user": {"login": login}, when: at, "body": body, **extra})
 
     def repo_of(self, url):
         return self.repos[url.removeprefix("https://github.com/").removesuffix(".git")]
@@ -162,6 +175,93 @@ class OpenTests(unittest.TestCase):
         self.gh.repos["me/reports-demo-code"] = {"visibility": "PRIVATE", "branches": {"main": "a" * 40}, "prs": []}
         with self.assertRaises(SystemExit):
             self.open()
+
+
+
+
+BOT = "reviewer-bot[bot]"
+
+
+class CollectTests(unittest.TestCase):
+    """PR for case 01 is created at 10:00:01, so its window ends at 11:00:01 and it finalizes after 11:05:01."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.gh = FakeGitHub()
+        self.clock = bench.ts("2026-12-13T10:30:00Z")
+        for p in (mock.patch.object(bench, "run", self.gh.run),
+                  mock.patch.object(bench, "LEDGER", self.tmp / "events.jsonl"),
+                  mock.patch.object(bench, "EVIDENCE", self.tmp / "evidence"),
+                  mock.patch.object(bench, "utcnow", lambda: self.clock)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.tmp)
+        bench.main(["open", "--provider", "demo", "--owner", "me", "--cases", "01"])
+        self.aid = next(iter(bench.attempts()))
+
+    def collect(self, at):
+        self.clock = bench.ts(at)
+        bench.main(["collect", "--provider", "demo", "--reviewer", BOT])
+
+    def result(self):
+        return [e for e in bench.events() if e["event"] == "collected"]
+
+    def test_nothing_is_final_before_the_window_ends(self):
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "a finding")
+        self.collect("2026-12-13T10:50:00Z")
+        self.assertEqual(self.result(), [])
+        self.assertEqual(bench.attempts()[self.aid]["state"], "open")
+
+    def test_only_the_reviewers_items_inside_the_window_count(self):
+        self.gh.post("01", "issue_comments", "me", "2026-12-13T10:01:00Z", "please review")         # a person
+        self.gh.post("01", "review_comments", BOT, "2026-12-13T10:04:00Z", "skips ties", path="reports.py", line=45)
+        self.gh.post("01", "reviews", BOT, None, "draft", state="PENDING")                          # never submitted
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T11:20:00Z", "late thought")          # after the window
+        self.collect("2026-12-13T12:00:00Z")
+        [r] = self.result()
+        self.assertEqual((r["state"], r["items"], r["late_items"]), ("completed", 1, 1))
+        self.assertEqual(r["first_response_at"], "2026-12-13T10:04:00Z")
+        raw = (self.tmp / "evidence" / self.aid / "raw.json").read_text()
+        self.assertEqual(bench.sha256(raw), r["raw_sha256"])
+        self.assertIn("please review", raw)  # everything is saved, even what isn't scored
+
+    def test_silence_is_no_review(self):
+        self.collect("2026-12-13T11:06:00Z")
+        self.assertEqual(self.result()[0]["state"], "no_review")
+
+    def test_text_free_approval_is_a_completed_review(self):
+        self.gh.post("01", "reviews", BOT, "2026-12-13T10:03:00Z", "", state="APPROVED")
+        self.collect("2026-12-13T11:06:00Z")
+        self.assertEqual((self.result()[0]["state"], self.result()[0]["items"]), ("completed", 1))
+
+    def test_result_does_not_depend_on_when_collect_runs(self):
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:59:00Z", "just inside")
+        self.collect("2026-12-16T09:00:00Z")  # three days later
+        self.assertEqual(self.result()[0]["items"], 1)
+
+    def test_moved_head_is_an_error_not_a_review(self):
+        self.gh.repos["me/reports-demo-code"]["prs"][0]["headRefOid"] = "b" * 40
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "a finding")
+        self.collect("2026-12-13T11:06:00Z")
+        self.assertEqual(self.result()[0]["state"], "error")
+
+    def test_final_attempts_are_not_collected_again(self):
+        self.collect("2026-12-13T11:06:00Z")
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "appeared later in the API")
+        self.collect("2026-12-13T11:30:00Z")
+        self.assertEqual(len(self.result()), 1)
+
+    def test_mark_records_a_manual_state(self):
+        bench.main(["mark", self.aid, "quota_stop", "--note", "free credits used up"])
+        self.assertEqual(bench.attempts()[self.aid]["state"], "quota_stop")
+        self.collect("2026-12-13T11:06:00Z")  # no longer open, so collect leaves it alone
+        self.assertEqual(self.result(), [])
+
+    def test_mark_needs_a_known_attempt_and_a_note(self):
+        with self.assertRaises(SystemExit):
+            bench.main(["mark", "nope", "error", "--note", "x"])
+        with self.assertRaises(SystemExit):
+            bench.main(["mark", self.aid, "error"])
 
 
 if __name__ == "__main__":
