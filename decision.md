@@ -302,3 +302,48 @@ taking the bot login from the actual comments. Then `export-claims`, labelling a
 seeing per-attempt details, and it keeps the process the same as a multi-reviewer run.
 
 **Next:** label the 19 claims in `grading/claims.csv` against `key/key.json` without opening `grading/mapping.json`, then run `report`.
+
+## Step 8 — Labels and the first result (2026-12-14)
+
+**What:**
+
+- Labelled all 19 claims in `grading/claims.csv` against `key/key.json` and protocol section 4, without opening `grading/mapping.json`.
+  Every label has a one-line reason.
+- Every NOVEL label was checked by running the code (protocol: "checked by running or reading the code").
+  `grading/novel_checks.py` re-runs those checks:
+  - 01: on the head, `history` does a full table scan with a temp B-tree sort; the base uses the primary key.
+  - 02: with the export output stalled, a concurrent `schedule()` fails with `database is locked` on the head and works on the base.
+  - 04 and 07: if two processes both read `user_version = 1`, the second migrate fails (`no such column` / `index already exists`).
+- `bench.py report` output is saved in `results.md`.
+
+**Result:**
+
+| Condition | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 |
+|---|---|---|---|---|---|---|---|---|
+| code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | UNDETERMINABLE | FLAGGED | QUIET_OK | QUIET_OK |
+| snapshot | | | | MISSED | MISSED | PARTIAL | | |
+
+Labels: 3 TP, 2 RISK, 6 NOVEL, 0 FP, 0 DUP, 8 NOTE.
+
+**Decisions and why:**
+
+1. **Review headers are NOTE.** Each review has a summary comment ("has N new findings") with no claim of its own.
+2. **The migrate race is NOVEL, not RISK and not FP (cases 04 and 07, both conditions).** It is real (reproduced), so it isn't FP. In
+   04 its cause is two processes running the same migration, not old workers still reading `legacy_format`, which is the key's cause,
+   so it isn't RISK either. In 07 it is a real problem the key doesn't list, so 07 stays QUIET_OK.
+3. **06 code, "workers on `--queue reports` get no new jobs" is RISK.** This is exactly the key's code-condition RISK. TP isn't possible
+   in `code`, so the outcome is FLAGGED.
+4. **06 snapshot is RISK, not TP.** It describes the failure but never names elm, the one site the evidence shows subscribed only to
+   `reports`. The key's TP needs the site, so the outcome is PARTIAL.
+5. **"Old jobs stranded" (06 code) is NOVEL, not the key's FP trap.** The claim is limited to a worker that switches to
+   `report-dispatch`, which is the exception the key spells out.
+6. **04 snapshot is MISSED.** The evidence names elm/workers-17 polling `legacy_format`, but the review only raised the migrate race.
+
+**Known limits:**
+
+- **One grader, and not an independent one.** The labels were applied by Claude, which also helped write the answer key. A second
+  human reader for the borderline labels (decisions 2, 4 and 5) is still planned (protocol section 7).
+- The migrate race was reproduced by forcing the interleaving (both connections read the version first), not by timing two real
+  processes.
+
+**Next:** decide whether to push steps 5–8 to GitHub.
