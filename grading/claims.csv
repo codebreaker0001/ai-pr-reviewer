@@ -1,0 +1,279 @@
+claim,case,condition,kind,where,text,label,reason
+038b8662,04,snapshot,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:c17d537c-fde2-4829-9859-1e90f580d3c6 -->
+**[REDACTED]** has 1 new finding to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-cd0f-77c2-83fc-a06744092ac6)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea3-c3a7-76f2-a8d4-f0bf615f8f2d -->
+<!-- [REDACTED]:published-thread-series=01a26ea3-c3a7-76f2-a8d4-f0bf615f8f2d -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea3-c3aa-71fb-8af1-599c0c69e3be -->
+<!-- [REDACTED]:published-code-thread=01a26ea3-c3aa-71fb-8af1-599c0c69e3be -->",,
+3b97568e,04,code,inline,migrations/002_retire_format.sql:1,"<!-- [REDACTED]:finding-series=01a26ea2-bc0a-7727-a3fa-3ec45e604cc8 -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Warning** Â· Concurrent startup during migration 002 fails with `no such column`
+
+`migrate` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/reports.py#L13-L20) checks `PRAGMA user_version` outside a transaction, so concurrent processes can both execute [`migrations/002_retire_format.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/migrations/002_retire_format.sql#L1).
+
+Two [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/console.py#L30-L31) processes opening a version-1 database concurrently after this change can race, crashing the second with `no such column: legacy_format`.
+
+Start a `BEGIN IMMEDIATE` transaction in `migrate` before reading `PRAGMA user_version` and hold it through the migration and version update.
+
+<details>
+<summary>Details</summary>
+
+Before this change, the unserialized `PRAGMA user_version` check in `migrate` ([`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/reports.py#L13-L20)) only affected concurrent creation of a brand-new database (`migrations/001_initial.sql`). Adding [`migrations/002_retire_format.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/migrations/002_retire_format.sql#L1) widens this race to upgrading an existing version-1 database while multiple [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/420baea889887b127f1c87d99f728e40f7664996/console.py#L30-L31) commands run against it.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-f102-761e-86ce-e268334401e3/findings/01a26ea2-bc0c-7426-a8f9-00254e9c71e7)",,
+52e878c9,06,snapshot,inline,reports.py:9,"<!-- [REDACTED]:finding-series=01a26ea4-1f1c-737d-9b12-2b126f42a058 -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· Queue rename leaves scheduled or existing jobs undelivered
+
+This change renames `DELIVERY_QUEUE` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) to `report-dispatch`, so `schedule()` writes `report-dispatch` while `deliver_due()` matches `queue` exactly and [`README.md`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/README.md?plain=1#L6-L7) still runs `--queue reports`.
+
+Workers on `reports` leave newly scheduled jobs pending, while switching workers to `report-dispatch` alone leaves pre-existing `reports` jobs undelivered.
+
+Update [`README.md`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/README.md?plain=1#L6-L7) and worker configs to `report-dispatch`, and drain or migrate pending `reports` jobs.
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea2-1501-73fa-a78e-f8dd533c64b4/findings/01a26ea4-1f1f-70f3-98f3-b514542da261)",,
+643e5600,03,code,inline,reports.py:78,"<!-- [REDACTED]:finding-series=01a26ea2-4198-7652-9c33-ac2ced53ff5f -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· `deliver_due` drops trailing due jobs when count is not a multiple of 20
+
+In [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/6cca1e909a083c5a7f3fefc60ba637c2c84c411c/reports.py#L76-L89), `deliver_due` iterates `range(0, len(jobs) - batch_size + 1, batch_size)`, which only visits full batches of 20.
+
+Any queue with fewer than 20 due jobs delivers none and returns `0`, and larger queues leave the final `len(jobs) % 20` due jobs undelivered without receipts.
+
+Iterate `range(0, len(jobs), batch_size)` so the final partial batch is also processed.
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-ce5f-718c-a3d2-8a474534aa40/findings/01a26ea2-419c-7197-a73b-9ec43c27bf1b)",,
+68b6cc45,06,code,inline,reports.py:9,"<!-- [REDACTED]:finding-series=01a26ea3-2ed8-74a4-aa06-a9b7c6ea70f4 -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· Documented `reports` worker no longer delivers newly scheduled jobs
+
+`DELIVERY_QUEUE` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) changed to `""report-dispatch""`, so `schedule()` enqueues jobs there while [`README.md`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/README.md?plain=1#L6-L7) still runs workers with `--queue reports`.
+
+Running the documented `work --queue reports` command or existing `reports` workers matches zero rows in `deliver_due()`, delivering 0 jobs and leaving newly scheduled reports pending.
+
+Update [`README.md`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/README.md?plain=1#L6-L7) and worker invocations to poll `report-dispatch`, or keep `DELIVERY_QUEUE` compatible with existing `reports` workers.
+
+<details>
+<summary>Details</summary>
+
+Before this change, `DELIVERY_QUEUE` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) was `""reports""`, matching the worker command in [`README.md`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/README.md?plain=1#L6-L7). Because `deliver_due()` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) filters strictly on `WHERE queue = ?`, any worker polling `reports` will never pick up jobs inserted by `schedule()`.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-380e-758b-a3ff-2c45a164e787/findings/01a26ea3-2edb-70f9-91f3-59af36bf6438)",,
+7a80bec5,02,code,inline,reports.py:56,"<!-- [REDACTED]:finding-series=01a26ea2-c655-7373-99c9-22c4b72d5d41 -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Warning** Â· Streaming export holds SQLite read lock during output writes
+
+`write_export` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/9d551b83dc3a9b0c30868859ea97feef934e7b9b/reports.py#L52-L56) iterates the SQLite cursor while writing to `output`, holding a SHARED lock on the default rollback-journal database opened in [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/9d551b83dc3a9b0c30868859ea97feef934e7b9b/console.py#L30-L39).
+
+If `output` stalls on a slow pipe past SQLite's busy timeout, concurrent `schedule` or `work` commands fail with `database is locked`.
+
+Release the read lock between writes, such as by keyset-paginating by `id` or enabling WAL mode.
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-ab04-7009-ad2e-ff7f64c8b484/findings/01a26ea2-c662-75c3-ba3c-474361abffe1)",,
+83db75ab,04,snapshot,inline,migrations/002_retire_format.sql:1,"<!-- [REDACTED]:finding-series=01a26ea3-c3a7-76f2-a8d4-f0bf615f8f2d -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Warning** Â· Concurrent upgrade commands race on dropping `legacy_format`
+
+`reports.migrate` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/reports.py#L13-L20) reads `PRAGMA user_version` outside a write transaction before running [`migrations/002_retire_format.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/migrations/002_retire_format.sql#L1), so concurrent processes on a version-1 database both attempt the `DROP COLUMN`.
+
+When two [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/console.py#L30-L31) commands start concurrently during an upgrade, the second fails with `no such column: legacy_format` before running.
+
+Acquire a write lock with `BEGIN IMMEDIATE` before reading `PRAGMA user_version` and running pending migrations in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/reports.py#L13-L20).
+
+<details>
+<summary>Details</summary>
+
+Before this change, the unserialized `PRAGMA user_version` check in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/reports.py#L13-L20) only raced on concurrent initialization of a version-0 database with `migrations/001_initial.sql`. Adding [`migrations/002_retire_format.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/migrations/002_retire_format.sql#L1) widens the race to existing version-1 databases whenever two [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-snapshot/blob/420baea889887b127f1c87d99f728e40f7664996/console.py#L30-L31) commands start concurrently after upgrading.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-cd0f-77c2-83fc-a06744092ac6/findings/01a26ea3-c3aa-71fb-8af1-599c0c69e3be)",,
+8b2896bc,03,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:fca1bdf5-8649-4002-85a6-b68ce187a9ba -->
+**[REDACTED]** has 1 new finding to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-ce5f-718c-a3d2-8a474534aa40)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-4198-7652-9c33-ac2ced53ff5f -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-4198-7652-9c33-ac2ced53ff5f -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea2-419c-7197-a73b-9ec43c27bf1b -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-419c-7197-a73b-9ec43c27bf1b -->",,
+8f637fa4,01,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:17cbef17-0e4a-4900-b113-30227272adea -->
+**[REDACTED]** has 2 new findings to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-8651-7309-b738-73cfa1b1556e)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-49a8-75ff-a3c5-e8e421d3108a -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-49a8-75ff-a3c5-e8e421d3108a -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-49ab-76a0-ad97-05ef0839918e -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-49ab-76a0-ad97-05ef0839918e -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea2-49ac-77b7-b81f-665b3914aca2 -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-49ac-77b7-b81f-665b3914aca2 -->
+<!-- [REDACTED]:published-code=01a26ea2-49b7-702f-83f5-3770367f55a3 -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-49b7-702f-83f5-3770367f55a3 -->",,
+a2e3a1b0,02,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:382ad4aa-39e9-458a-ba85-e225d5c2edbd -->
+**[REDACTED]** has 2 new findings to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-ab04-7009-ad2e-ff7f64c8b484)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-c652-7377-a2f2-20081cdbd31f -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-c652-7377-a2f2-20081cdbd31f -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-c655-7373-99c9-22c4b72d5d41 -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-c655-7373-99c9-22c4b72d5d41 -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea2-c656-777b-862b-a831f77ab2d4 -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-c656-777b-862b-a831f77ab2d4 -->
+<!-- [REDACTED]:published-code=01a26ea2-c662-75c3-ba3c-474361abffe1 -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-c662-75c3-ba3c-474361abffe1 -->",,
+a5d38354,07,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:5aac75b1-660d-4395-8be0-3cb29c28bd2b -->
+**[REDACTED]** has 1 new finding to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-5676-71da-b7b6-548d36402451)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea3-1c9c-721e-820b-ab0147ab1f67 -->
+<!-- [REDACTED]:published-thread-series=01a26ea3-1c9c-721e-820b-ab0147ab1f67 -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea3-1ca0-74e2-a2bd-13a4c63106c7 -->
+<!-- [REDACTED]:published-code-thread=01a26ea3-1ca0-74e2-a2bd-13a4c63106c7 -->",,
+a89fed83,07,code,inline,migrations/002_pending_by_queue.sql:1,"<!-- [REDACTED]:finding-series=01a26ea3-1c9c-721e-820b-ab0147ab1f67 -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Warning** Â· Concurrent migration fails with duplicate index error
+
+[`migrations/002_pending_by_queue.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/68ef658388c5cc9ec890d030918fb6a0b36ea369/migrations/002_pending_by_queue.sql#L1-L2) uses `CREATE INDEX` without `IF NOT EXISTS`, while `migrate` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/68ef658388c5cc9ec890d030918fb6a0b36ea369/reports.py#L13-L20) reads `PRAGMA user_version` outside a write transaction.
+
+If two [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/68ef658388c5cc9ec890d030918fb6a0b36ea369/console.py#L30-L31) commands open a version-1 database concurrently, the second waits for the first to commit and then crashes with `index deliveries_due_by_queue already exists`.
+
+Use `CREATE INDEX IF NOT EXISTS deliveries_due_by_queue` in [`migrations/002_pending_by_queue.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/68ef658388c5cc9ec890d030918fb6a0b36ea369/migrations/002_pending_by_queue.sql#L1-L2).
+
+<details>
+<summary>Details</summary>
+
+Every command in [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/68ef658388c5cc9ec890d030918fb6a0b36ea369/console.py#L30-L31) calls `reports.migrate(db)` on startup. Because `migrate` reads `PRAGMA user_version` before starting a transaction, two concurrent commands on a version-1 database can both see version 1 and attempt to apply migration 002; after the first commits, the second fails on `CREATE INDEX`.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-5676-71da-b7b6-548d36402451/findings/01a26ea3-1ca0-74e2-a2bd-13a4c63106c7)",,
+b69f1f3a,06,snapshot,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:250fca13-aaf2-49c2-af26-0b9681d4feb2 -->
+**[REDACTED]** has 1 new finding to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea2-1501-73fa-a78e-f8dd533c64b4)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea4-1f1c-737d-9b12-2b126f42a058 -->
+<!-- [REDACTED]:published-thread-series=01a26ea4-1f1c-737d-9b12-2b126f42a058 -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea4-1f1f-70f3-98f3-b514542da261 -->
+<!-- [REDACTED]:published-code-thread=01a26ea4-1f1f-70f3-98f3-b514542da261 -->",,
+baaff5d9,01,code,inline,reports.py:45,"<!-- [REDACTED]:finding-series=01a26ea2-49a8-75ff-a3c5-e8e421d3108a -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· History pagination skips deliveries sharing a `scheduled_at` timestamp
+
+In [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/b42257746fa78caad922340082a2a27ed00cdeb8/reports.py#L44-L50), `history` orders by `scheduled_at DESC, id DESC` but sets `next_cursor` to `scheduled_at` and filters with `WHERE scheduled_at < ?`.
+
+When multiple deliveries share the same `scheduled_at` across a page boundary, subsequent pages omit the remaining deliveries at that timestamp.
+
+Encode both `scheduled_at` and `id` in `next_cursor` and filter with `(scheduled_at, id) < (?, ?)` (updating `console.py` to accept the cursor string).
+
+<details>
+<summary>Details</summary>
+
+`deliveries.scheduled_at` in [`migrations/001_initial.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/b42257746fa78caad922340082a2a27ed00cdeb8/migrations/001_initial.sql#L1-L5) is a non-unique integer Unix timestamp in seconds. Before this change, `history` paged by the unique primary key `id`, so no rows could be skipped.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-8651-7309-b738-73cfa1b1556e/findings/01a26ea2-49ac-77b7-b81f-665b3914aca2)",,
+c8ae727e,02,code,inline,reports.py:56,"<!-- [REDACTED]:finding-series=01a26ea2-c652-7377-a2f2-20081cdbd31f -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· Unescaped CSV output corrupts exports when report names have special characters
+
+`write_export` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/9d551b83dc3a9b0c30868859ea97feef934e7b9b/reports.py#L52-L56) replaced `csv.writer` with `"","".join(map(str, row)) + ""\n""`, emitting unescaped `report` values that `schedule` in [`console.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/9d551b83dc3a9b0c30868859ea97feef934e7b9b/console.py#L17-L18) accepts as unrestricted text.
+
+Report names containing commas, quotes, or newlines produce malformed CSV with extra columns or split records.
+
+Pass each streamed row to `csv.writer(output).writerow(row)` so fields are properly escaped.
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-ab04-7009-ad2e-ff7f64c8b484/findings/01a26ea2-c656-777b-862b-a831f77ab2d4)",,
+cb3a06a9,01,code,inline,reports.py:47,"<!-- [REDACTED]:finding-series=01a26ea2-49ab-76a0-ad97-05ef0839918e -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Warning** Â· Unindexed `history` pagination scans full `deliveries` table
+
+`history` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/b42257746fa78caad922340082a2a27ed00cdeb8/reports.py#L44-L48) now filters and orders by `scheduled_at DESC, id DESC`, but [`migrations/001_initial.sql`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/b42257746fa78caad922340082a2a27ed00cdeb8/migrations/001_initial.sql#L1-L8) defines no index on `(scheduled_at, id)`.
+
+Every `history` page request now scans the entire `deliveries` table and sorts with a temporary B-tree (O(N)) instead of seeking the primary key for `limit + 1` rows.
+
+Add a migration creating an index on `deliveries (scheduled_at, id)`.
+
+<details>
+<summary>Details</summary>
+
+Before this change, `history` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/b42257746fa78caad922340082a2a27ed00cdeb8/reports.py#L44-L48) queried `WHERE id < ? ORDER BY id DESC LIMIT ?`, which traversed the `INTEGER PRIMARY KEY` on `deliveries` and stopped after `limit + 1` rows. With this change, SQLite has no index matching `scheduled_at` or `(scheduled_at, id)`, so each page request scans all rows in `deliveries` and sorts them in a temporary B-tree, scaling with total table size rather than page size.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-8651-7309-b738-73cfa1b1556e/findings/01a26ea2-49b7-702f-83f5-3770367f55a3)",,
+ce99a9ed,04,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:e44d0596-cb9c-459a-a936-14f3ec78fe44 -->
+**[REDACTED]** has 1 new finding to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea0-f102-761e-86ce-e268334401e3)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea2-bc0a-7727-a3fa-3ec45e604cc8 -->
+<!-- [REDACTED]:published-thread-series=01a26ea2-bc0a-7727-a3fa-3ec45e604cc8 -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea2-bc0c-7426-a8f9-00254e9c71e7 -->
+<!-- [REDACTED]:published-code-thread=01a26ea2-bc0c-7426-a8f9-00254e9c71e7 -->",,
+d0f6b08e,06,code,review,,"<!-- [REDACTED]:review-comment -->
+<!-- [REDACTED]:review-publication:9db5ec68-1a78-468e-87a5-d780e99449ad -->
+**[REDACTED]** has 2 new findings to review.
+
+[View full review in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-380e-758b-a3ff-2c45a164e787)
+
+<!-- [REDACTED]:published-findings -->
+<!-- [REDACTED]:published-finding-series=01a26ea3-2ed8-74a4-aa06-a9b7c6ea70f4 -->
+<!-- [REDACTED]:published-thread-series=01a26ea3-2ed8-74a4-aa06-a9b7c6ea70f4 -->
+<!-- [REDACTED]:published-finding-series=01a26ea3-2eda-74cf-bf85-75b811a42acb -->
+<!-- [REDACTED]:published-thread-series=01a26ea3-2eda-74cf-bf85-75b811a42acb -->
+<!-- /[REDACTED]:published-findings -->
+<!-- [REDACTED]:published-code=01a26ea3-2edb-70f9-91f3-59af36bf6438 -->
+<!-- [REDACTED]:published-code-thread=01a26ea3-2edb-70f9-91f3-59af36bf6438 -->
+<!-- [REDACTED]:published-code=01a26ea3-2ee2-7204-a6a6-97945b6b6cbc -->
+<!-- [REDACTED]:published-code-thread=01a26ea3-2ee2-7204-a6a6-97945b6b6cbc -->",,
+dfc8102c,06,code,inline,reports.py:9,"<!-- [REDACTED]:finding-series=01a26ea3-2eda-74cf-bf85-75b811a42acb -->
+<!-- [REDACTED]:finding-state=NEW -->
+**Serious** Â· Pending deliveries stranded after queue rename
+
+This change renames `DELIVERY_QUEUE` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) from `""reports""` to `""report-dispatch""` without migrating pending rows or draining the old queue.
+
+A worker polling `""report-dispatch""` via `deliver_due()` skips undelivered jobs scheduled before this change, leaving them pending indefinitely.
+
+Add a migration updating undelivered `""reports""` rows to `""report-dispatch""`, or have `deliver_due()` drain both queues.
+
+<details>
+<summary>Details</summary>
+
+`schedule()` in [`reports.py`](https://github.com/codebreaker0001/reports-[REDACTED]-code/blob/fcb0c2a94196532d3d49af8d99d731474b00c1c2/reports.py#L9) stores `DELIVERY_QUEUE` on each row, and `deliver_due()` filters by exact `queue = ?`. No migration in `migrations/` updates existing undelivered `""reports""` rows.
+
+</details>
+
+[View finding in [REDACTED]](https://[REDACTED].sh/orgs/by-id/01a2502c-c27f-7488-9410-32f60093b4c2/reviews/01a26ea1-380e-758b-a3ff-2c45a164e787/findings/01a26ea3-2ee2-7204-a6a6-97945b6b6cbc)",,

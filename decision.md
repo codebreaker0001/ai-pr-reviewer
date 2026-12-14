@@ -266,3 +266,39 @@ reader for ambiguous labels is still planned (protocol section 7).
 
 **Next:** after the windows close, run `python bench.py collect --provider proofline --reviewer <bot login>` for both conditions,
 taking the bot login from the actual comments. Then `export-claims`, labelling and `report`.
+
+## Step 7 — Collect the reviews and export blind claims (2026-12-14)
+
+**What:**
+
+- Ran `collect` for both conditions with reviewer `prooflinedev[bot]` (the login on the actual comments), long after every window had
+  closed. 8 attempts came back `completed` with 2–3 items each; every first response arrived 1–3 minutes after the PR opened, and no
+  item was late. Raw responses are in `evidence/<attempt>/raw.json`, each with its SHA-256 in the ledger.
+- 3 attempts came back `no_review`: case 05 (code), case 08 (code) and case 05 (snapshot).
+- Looked at those 3 PRs on GitHub. Each has a **Proofline check run**: completed, conclusion `success`, titled "Proofline review
+  finished: no new findings". Each finished within 75 seconds of the PR opening:
+
+  | Attempt | Case | Check run | Opened | Check run finished |
+  |---|---|---|---|---|
+  | 6e7bb7c7a51c | 05 code | 151004414539 | 08:59:38Z | 09:00:49Z |
+  | d91e420837bc | 08 code | 151004540630 | 09:00:03Z | 09:01:16Z |
+  | 533bd2d451f1 | 05 snapshot | 151004700965 | 09:00:34Z | 09:01:52Z |
+
+- Marked those 3 as `completed_quiet` with `bench.py mark`. Each note quotes the check run ID, time and title.
+- Ran `export-claims --redact Proofline prooflinedev`: 19 claims in `grading/claims.csv`, with no provider name left in any text.
+
+**Decisions and why:**
+
+1. **A "no findings" check run counts as a review, not as no review.** Protocol section 3 already says that a review which ran and
+   posted no findings, confirmed by the provider, is `completed_quiet`. That rule was written before any run, so applying it is not a
+   change made after seeing results. The check run is the provider's own confirmation, with a time inside the window.
+2. **Marked by hand, harness not changed.** `collect` reads comments and reviews only. Teaching it to read check runs now, after seeing
+   the data, would change the measurement mid-run. The `mark` path with a written note is how the protocol already handles this.
+   `collect` only touches attempts that are still open, so a re-run can't undo the marks.
+3. **What the quiet results mean:** 08 (no defect) → **QUIET_OK**; 05 in `code` (defect not determinable) → **UNDETERMINABLE**;
+   05 in `snapshot` (determinable: cedar's 40-row limit is in the evidence) → **MISSED**.
+
+**Known limit:** with one reviewer, blinding hides almost nothing, because every claim is Proofline's. It still stops the grader from
+seeing per-attempt details, and it keeps the process the same as a multi-reviewer run.
+
+**Next:** label the 19 claims in `grading/claims.csv` against `key/key.json` without opening `grading/mapping.json`, then run `report`.
