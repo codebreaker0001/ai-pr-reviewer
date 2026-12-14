@@ -347,3 +347,35 @@ Labels: 3 TP, 2 RISK, 6 NOVEL, 0 FP, 0 DUP, 8 NOTE.
   processes.
 
 **Next:** decide whether to push steps 5–8 to GitHub.
+
+## Step 9 — Trace one commit from PR to a verified AWS invocation (2026-12-14)
+
+**What:**
+
+- `aws login` as the account's root identity, region us-east-1. The account already had the GitHub OIDC provider and an
+  `ai-review-bench-github` roles stack from the first attempt. Its trust condition named the **deleted** repo (ID 1487977526), so the
+  stack was updated to the new repo's immutable subject `repo:codebreaker0001@122373416/ai-pr-reviewer@1494714016:ref:refs/heads/main`.
+  The checked role trust policy now has exactly that `sub` and `aud: sts.amazonaws.com`.
+- Set repo variables `AWS_REGION`, `AWS_DEPLOY_ROLE_ARN` and `AWS_LAMBDA_ROLE_ARN`. No AWS key is stored in GitHub.
+- Traced commit `edbba13` (adds `docs/aws-trace.md`): PR #1 → CI on the PR → `main` fast-forwarded to the same SHA → push CI →
+  deploy workflow → verified invocation → delete workflow. Every link and request ID is in `docs/aws-trace.md`; logs and responses are
+  in `evidence/aws/`.
+
+**Decisions and why:**
+
+1. **Fast-forward instead of a merge commit,** so the SHA checked on the PR is exactly the SHA deployed and returned by the Lambda.
+2. **Two independent invocations.** The workflow's `verify`, plus one from the operator's machine, each with its own AWS request ID.
+   CloudWatch's START/END/REPORT lines for the workflow's request ID show that it ran in AWS and not only in the local smoke test.
+3. **Delete through the workflow,** using the same OIDC role that deployed, then confirm from outside that the stack, the function and
+   the log group are all gone.
+4. **Kept the roles stack and OIDC provider.** IAM roles cost nothing, and keeping them lets the trace be re-run. They are only
+   trusted by this repo's `main`.
+
+**Known limits:**
+
+- The AWS CLI was signed in as the **root** user. It worked, but an admin IAM user is the safer habit.
+- The deployed workload is the starter app on `main`, not a case head. The cases' deployment facts (04–06) come from the supplied
+  snapshot, not from this deployment.
+
+**Next:** remove the roles stack when no more deployments are needed
+(`aws cloudformation delete-stack --stack-name ai-review-bench-github`).

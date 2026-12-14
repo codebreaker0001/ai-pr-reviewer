@@ -1,0 +1,11 @@
+{
+  "commit": "edbba1374f5c23792f9c19ee26c94715343ddedb",
+  "request_id": "cd0b9d82-ba3f-45f3-b4ed-46179061477b",
+  "report": "Weekly orders",
+  "delivered_this_run": 1,
+  "receipt_at": 101,
+  "summary": {
+    "delivered": 1,
+    "pending": 0
+  }
+}
