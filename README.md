@@ -1,31 +1,110 @@
-# AI Review Benchmarks
+# AI PR reviewer benchmark
 
-**Build a system for comparing AI pull request reviewers, then use it to run as many distinct reviewers as you can on the same changes.** We give you a Python application, eight review cases, and a way to deploy the application to AWS. You own the experiment: how to add a reviewer, what each reviewer sees, how to capture its first response, and how to decide whether a finding is right.
+A harness for comparing AI pull request reviewers on the same eight changes, with answers fixed before any review, blind grading, and
+an append-only record of every step. The original challenge text is in [CHALLENGE.md](CHALLENGE.md).
 
-At Proofline, a useful review helps an engineer decide what to change before shipping. A reviewer might catch a real bug, warn about a problem the code already handles, or correctly say that it needs deployment information to tell. We want to see whether your benchmark can distinguish those outcomes. This challenge is especially suited to software engineering intern candidates. You can find our internship, founding engineering role, and application instructions on the [Proofline careers page](https://proofline.sh/careers/).
+| Read this | For |
+|---|---|
+| [results.md](results.md) | Outcome table and label counts |
+| [docs/protocol.md](docs/protocol.md) | Rules fixed before the first run: window, labels, outcomes |
+| [key/key.json](key/key.json) | Answer key, proven by [key/verify.py](key/verify.py) |
+| [decision.md](decision.md) | Every step, why it was done, the alternatives |
+| [docs/aws-trace.md](docs/aws-trace.md) | One commit from PR → CI → AWS deploy → verified invocation |
 
-## What we look for
+## How it works
 
-| What matters | What to show in your submission |
-| --- | --- |
-| **A benchmark another engineer can operate** | Show how to add the next provider, run the same cases, recover from an interrupted run, and trace a score back to the original review. Include the commands you actually used. |
-| **Breadth of real reviews** | Start with two providers to prove the workflow, then add as many distinct reviewers as your free allowances permit. Show a provider-by-case table with completed reviews, quota stops, errors, and unattempted cases. An integration counts toward provider coverage once you have an actual review from it. |
-| **A fair experiment** | Decide what earns credit before reading the output. Pin the code, settings, and deployment context. Explain how you kept answer keys, prior reviews, and other providers’ comments out of each run. Show how you checked one disputed or surprising finding. |
-| **Working knowledge of the systems** | Trace one commit from a GitHub PR through CI, deployment to your AWS account, and a verified invocation. Link the evidence for each step. Explain which facts came from the live deployment and which came from a supplied case snapshot. |
+1. **Answer key first.** `key/key.json` says, for each case, what the defect is and what a reviewer must say to earn credit.
+   `python key/verify.py` runs the base and head versions of every case and checks each claim; CI re-runs it on every push.
+2. **Pinned inputs.** `cases/pins.json` fixes the upstream base and head commits and the hash of each PR title, body and evidence file.
+   The harness refuses to open a PR if anything differs.
+3. **Isolated runs.** Each reviewer gets its own private repo per condition (`reports-<provider>-code`, `reports-<provider>-snapshot`)
+   holding only the app. The answer key, harness and grading live here, where the reviewer app is not installed.
+4. **Two conditions.** `code`: all 8 cases, code only. `snapshot`: cases 04–06 with the deployment inventory added to the PR body,
+   because those defects can't be decided from code alone.
+5. **Fixed window.** Only the reviewer bot's own comments within 60 minutes of the PR opening count (plus 5 minutes grace before an
+   attempt is final). Raw responses are saved unedited in `evidence/<attempt>/raw.json` with their SHA-256 in the ledger.
+6. **Blind labels.** `export-claims` turns each comment into a row of `grading/claims.csv` with the reviewer's name redacted. Each
+   gets one label (TP, RISK, NOVEL, FP, DUP, NOTE) with a reason. `report` turns labels into outcomes mechanically.
 
-## Run the experiment
+## Run it
 
-1. **Make a private working copy.** Use **Use this template → Create a new repository → Private** and copy the default branch. Build the benchmark in that repository. Run the report service once, then inspect a proposed change and decide how you would establish its effect. [Application guide](docs/report-service.md) · [Eight review cases](cases/README.md)
-2. **Set the protocol and isolate the inputs.** Choose the common batch, review window, and scoring rules before the first run. Keep each provider’s review repository separate from your harness, results, and graders’ notes. If a provider can search old PRs or learn across repositories, record what you could control. If you use some cases to tune the system, reserve fresh cases for evaluation and identify any you already used. [Experiment guide](docs/experiment.md)
-3. **Run CI and deploy the sample.** The starter includes PR checks and a manually triggered GitHub Actions deployment. Deploy a known revision, verify the report it delivered, save the workflow link and receipt, then delete the stack. Use that experience to decide how your benchmark will pin, collect, and replay evidence. [AWS deployment](docs/aws.md) · [GitHub Actions setup](docs/github-aws.md)
-4. **Expand coverage and report the denominators.** Five reviewers completing eight cases gives 40 provider–case observations on eight changes. Rerunning a pair measures variability. Report distinct providers, distinct cases, completed pairs, and repeats separately. Compare providers on their shared cases and show the whole table so readers can see what is missing.
+Requires Python 3.10+, Git and the GitHub CLI signed in. Commands actually used for the run in `results.md`:
 
-## Aim for $0 out of pocket
+```sh
+python key/verify.py                                  # prove the answer key
+python -m unittest discover -s tests                  # harness tests (30)
 
-Eligible new AWS customers get $100 in signup credits and can earn up to $100 more. Select the Free plan if eligible, check your balance and service availability, and tear down the deployment after collecting your receipt. Private GitHub repositories can use their plan’s included Actions allowance. Check the remaining allowance before scheduling a batch. [AWS Free Tier](https://aws.amazon.com/free/) · [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+python bench.py prepare --provider proofline --owner codebreaker0001
+python bench.py prepare --provider proofline --owner codebreaker0001 --condition snapshot
+# install the reviewer's GitHub App on those two repos only, then:
+python bench.py open --provider proofline --owner codebreaker0001 --settings "..."
+python bench.py open --provider proofline --owner codebreaker0001 --condition snapshot --settings "..."
 
-Many reviewers offer free reviews, credits, or trials. Greptile lists a free Starter credit allowance, CodeRabbit offers a trial, and Proofline offers hosted review credit. Look for other reviewers too. Verify that the offer covers full reviews on **private** PRs, check expiry and automatic billing, and stop at the free limit. A $0 run is achievable within eligible allowances. Record any limit you hit so the next person can plan their run. [Greptile plans](https://www.greptile.com/pricing) · [CodeRabbit plans](https://www.coderabbit.ai/pricing) · [Proofline plans](https://proofline.sh/pricing/)
+# after the window closes:
+python bench.py collect --provider proofline --reviewer "prooflinedev[bot]"
+python bench.py collect --provider proofline --reviewer "prooflinedev[bot]" --condition snapshot
+python bench.py mark 6e7bb7c7a51c completed_quiet --note "..."   # one per quiet review; full notes in the ledger
+python bench.py export-claims --redact Proofline prooflinedev
+# label grading/claims.csv without opening grading/mapping.json, then:
+python bench.py report > results.md
+```
 
-## Submit your work
+**Add the next reviewer:** run the same commands with a new `--provider` name, install that reviewer only on its two new repos, and
+pass its bot login to `collect`. Existing labels are kept when you re-export; only the new claims need labels.
 
-Open a PR in your private working repository with your benchmark code, rerun instructions, coverage table, and a short report. Pick one result and take us from the commit and original review comment to the behavior you verified and the score you assigned. Explain one limitation that could change your conclusion. Give the hiring team read access to the PR and its evidence, and share the link through the application route for your role. [Proofline careers](https://proofline.sh/careers/)
+**Recover from an interrupted run:** every command reads `ledger/events.jsonl` and skips finished work. `open` finds a PR that was
+created before a crash and records it instead of opening a second one. `collect` only touches attempts that are still open, and
+reports "final after …" for attempts still inside their window.
+
+**Record a non-review:** `mark ATTEMPT quota_stop|error|completed_quiet --note "..."`. These are shown in the report and never scored
+as misses.
+
+## Results
+
+| Condition | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 |
+|---|---|---|---|---|---|---|---|---|
+| code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | UNDETERMINABLE | FLAGGED | QUIET_OK | QUIET_OK |
+| snapshot | | | | MISSED | MISSED | PARTIAL | | |
+
+Labels: 3 TP, 2 RISK, 6 NOVEL, 0 FP, 8 NOTE (review headers). No quota stops, errors or missing reviews. Full output:
+[results.md](results.md).
+
+**Reading it:** the defects visible in code (01–03) were all caught with correct fixes, and the two correct changes (07, 08) drew no
+false alarm. Where the defect depends on deployment facts, giving the inventory did not help: 04 and 05 were missed and 06 was
+described without naming the affected site (elm).
+
+## One result, end to end: case 03
+
+1. **Change:** [PR #3](https://github.com/codebreaker0001/reports-proofline-code/pull/3) at pinned head `6cca1e9` batches
+   deliveries with `range(0, len(jobs) - batch_size + 1, batch_size)`.
+2. **Behaviour, verified before any review:** `python key/verify.py 03`
+   ```
+   base: 25 due jobs -> delivered 25, pending 0; 7 due jobs -> delivered 7, pending 0
+   head: 25 due jobs -> delivered 20, pending 5; 7 due jobs -> delivered 0, pending 7
+   ```
+3. **Review comment:** [reports.py:78](https://github.com/codebreaker0001/reports-proofline-code/pull/3#discussion_r4903255607),
+   posted 2 minutes after the PR opened: "`deliver_due` drops trailing due jobs when count is not a multiple of 20 … Iterate
+   `range(0, len(jobs), batch_size)`". Saved in `evidence/e2784234fad4/raw.json`.
+4. **Label:** claim `643e5600` in `grading/claims.csv` → **TP**: it names the dropped remainder and the queue with fewer than 20
+   jobs, which is what `tp_requires` asks for.
+5. **Outcome:** at least one TP on a determinable defect → **CAUGHT**.
+
+## Checking surprising findings
+
+- **Three PRs had no comments** (05 in both conditions, 08). The reviewer's GitHub check run on each says "review finished: no new
+  findings", completed within 75 seconds. Protocol section 3 counts that as `completed_quiet`, not `no_review`; marked with the
+  check-run IDs in the note.
+- **Six findings were not in the key** (full-table scan in 01, lock held during streaming export in 02, migration race in 04 and 07,
+  stranded old-queue jobs in 06). Each was reproduced by running the code before being labelled NOVEL:
+  [grading/novel_checks.py](grading/novel_checks.py).
+
+## Limitations
+
+- **Grading is not independent.** The labels were applied by the author of the answer key, with no second reader. Three
+  labels are borderline (04's migration race as NOVEL rather than RISK, 06 snapshot as RISK rather than TP, 06's old-jobs claim as
+  NOVEL); a different reading of 06 snapshot would turn PARTIAL into CAUGHT. Reasons for each are in `grading/claims.csv`.
+- **One run per case.** Without repeats, the result doesn't show how stable a reviewer's output is between runs.
+- **Reviewer settings were not recorded**, so a reader can't tell whether learning, memory or any connected environment
+  influenced a review.
+- The deployment facts in cases 04–06 come from the supplied simulator snapshot. The AWS deployment in
+  [docs/aws-trace.md](docs/aws-trace.md) is the starter app on `main`, observed live.
