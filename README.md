@@ -32,7 +32,7 @@ Requires Python 3.10+, Git and the GitHub CLI signed in. Commands actually used 
 
 ```sh
 python key/verify.py                                  # prove the answer key
-python -m unittest discover -s tests                  # harness tests (39)
+python -m unittest discover -s tests                  # harness tests (44)
 
 python bench.py prepare --provider proofline --owner codebreaker0001
 python bench.py prepare --provider proofline --owner codebreaker0001 --condition snapshot
@@ -131,6 +131,10 @@ of all 11. CodeRabbit posts each finding up to three times (inline, review body,
   Windows locale (cp1252), so the 33 `raw.json` files hold `Â·` for `·` and `â€™` for `’`. Found by Proofline reviewing this
   repo. The decoding is reversible (`s.encode("cp1252").decode("utf-8")`); applied to the saved comments it gives text identical
   to GitHub's live API for 22 of 22 checked. Labels are unaffected; the files are kept as saved so their ledger hashes still hold.
+- **The raw evidence holds Greptile's signed re-trigger links.** Each Greptile comment carries a link with a `sig=` signature
+  that may let anyone holding it start another review on the run repo. The 11 `raw.json` files keep them, because editing them
+  would break their ledger hashes; `export-claims` redacts them in `grading/claims.csv`. Removing Greptile from the run repos,
+  or archiving those repos, makes the links useless.
 - **Reviewer settings were not recorded** for any of the three, so a reader can't tell whether learning, memory or any connected environment
   influenced a review.
 - The deployment facts in cases 04–06 come from the supplied simulator snapshot. The AWS deployment in

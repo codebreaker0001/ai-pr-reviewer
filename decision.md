@@ -490,3 +490,19 @@ Proofline MISSED 04 and 05 and was PARTIAL on 06. CodeRabbit FLAGGED 05 in `code
 | 8 | `collect` checks the grace cutoff after the fetch, so a fetch that straddles the cutoff is finalized | Ledger: every one of the 33 collects ran at least 48 minutes after its cutoff | Valid, no effect on these results. The time is now taken before the fetch |
 | 9 | `export-claims` truncates `claims.csv` before writing it, so a failed write loses hand-typed labels | `claims.csv` is intact: 67 claims, 67 labels | Valid, no effect. The file is written to `claims.csv.tmp` and then replaces the old one in one step |
 | 10 | `report` counts labels of an attempt marked `error` or `quota_stop` after grading | Ledger: no `error` or `quota_stop` attempt has a label | Valid, no effect. Label totals now count only `completed` and `completed_quiet` attempts |
+
+## Step 14 — Proofline's third review (2026-12-16)
+
+**What:**
+
+- Proofline re-reviewed `3dc7544` and raised 6 findings: 1 Serious, 5 Warning. Five hold and are fixed, each with a test that
+  fails on the old `bench.py` (44 tests). One I disagree with. `bench.py report` still gives the same `results.md`.
+
+| # | Finding | Checked how | Verdict and change |
+|---|---|---|---|
+| 11 | Greptile's signed re-trigger links (`sig=`) are committed in `evidence/` and `claims.csv` | 11 `raw.json` files and 11 claims hold one. The repo is private; anyone given read access would see them. The link was not opened, since opening it would start a review | Valid. `export-claims` now redacts `sig=` values (re-exported: same 67 ids, labels and reasons, 11 texts changed). `raw.json` is kept as saved so the ledger hashes hold; the links are made useless by removing Greptile from, or archiving, the run repos |
+| 12 | `collect` does not recheck the PR title and body | Saved title and body of all 33 PRs against the pinned text: 0 mismatches | Valid, no effect. A changed title or body (other than appended text) is now an `error` |
+| 13 | `score` trusts `mapping.json` | Claim ids recomputed from the raw evidence match `mapping.json` for 67 of 67 | Valid, no effect. `score` now recomputes the ids from the hashed evidence and stops on a claim that belongs to no review; `mapping.json` is only for people |
+| 14 | `ensure_repo` still accepts a repo with leftover PRs ("reintroduced") | Read `open` and the recovery test | Disagree. The check is in `prepare`, the documented first step. `open` must accept existing PRs to recover one whose ledger line was lost (tested); a recovered PR must still match the pinned commits, title and body |
+| 15 | An in-window comment edited after the window turns the attempt into `no_review` | A side effect of finding 3's fix. 0 such comments in the evidence | Valid, no effect. The attempt is now an `error` with the reason, not `no_review`: it did respond, but its in-window text is gone |
+| 16 | A mistyped `--reviewer` marks every attempt `no_review` for good | Every run PR holds comments from its own reviewer only | Valid, no effect. `collect` stops when the given reviewer has no items but another bot posted, and names that bot |

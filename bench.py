@@ -32,6 +32,7 @@ CLAIMS = ROOT / "grading" / "claims.csv"
 MAPPING = ROOT / "grading" / "mapping.json"
 KEY = ROOT / "key" / "key.json"
 LABELS = ("TP", "RISK", "NOVEL", "FP", "DUP", "NOTE")
+SIGNED = re.compile(r"([?&](?:amp;)?sig=)[^&\s\"')\]>]+")  # a reviewer's signed action links (e.g. re-trigger)
 CLAIM_COLUMNS = ["claim", "case", "condition", "kind", "where", "text", "label", "reason"]
 SNAPSHOT_CASES = ("04", "05", "06")
 WINDOW_MIN = 60   # review window, from the PR's creation time on GitHub
@@ -249,16 +250,26 @@ def cmd_collect(a):
             final_at = (deadline + timedelta(minutes=GRACE_MIN)).isoformat(timespec="minutes")
             print(f"{label}: {len(items)} reviewer item(s) so far; final after {final_at}")
             continue
-        pull = raw["pull"]
+        pull, (title, body) = raw["pull"], pr_text(x["case"], x["condition"])
+        everything = reviewer_items(raw, a.reviewer)
+        edited = sum(1 for i in everything if ts(i["at"]) <= deadline) - len(items)
+        others = sorted({(i.get("user") or {}).get("login") or "" for k in ("issue_comments", "review_comments", "reviews")
+                         for i in raw[k]} - {a.reviewer})
+        if not everything and any(o.endswith("[bot]") for o in others):
+            raise Stop(f"{label}: nothing from {a.reviewer}, but {', '.join(others)} posted; check --reviewer")
         if pull["head"]["sha"] != x["head"] or pull["base"]["sha"] != x["base"]:
             state, reason = "error", f"PR is head {pull['head']['sha'][:12]} / base {pull['base']['sha'][:12]}, not the pinned commits"
+        elif pull["title"] != title or not (pull["body"] or "").startswith(body.rstrip()):
+            state, reason = "error", "PR title or body is no longer the pinned text"
+        elif edited:  # its in-window text is gone, so neither its findings nor its silence can be scored
+            state, reason = "error", f"{edited} in-window item(s) edited after the window"
         else:
             state, reason = ("completed" if items else "no_review"), ""
         folder = EVIDENCE / x["attempt"]
         folder.mkdir(parents=True, exist_ok=True)
         data = json.dumps(raw, indent=1, sort_keys=True) + "\n"
         (folder / "raw.json").write_text(data, newline="\n", encoding="utf-8")
-        late = len(reviewer_items(raw, a.reviewer)) - len(items)
+        late = len(everything) - len(items)
         log(event="collected", attempt=x["attempt"], state=state, reviewer=a.reviewer, items=len(items),
             late_items=late, first_response_at=items[0]["at"] if items else None, deadline=deadline.isoformat(),
             raw=f"evidence/{x['attempt']}/raw.json", raw_sha256=sha256(data), reason=reason)
@@ -293,6 +304,10 @@ def scorable_items(x):
     return [i for i in reviewer_items(read_raw(x), c["reviewer"], ts(c["deadline"])) if i["body"].strip()]
 
 
+def claim_id(aid, item):
+    return hashlib.sha1(f"{aid}|{item['kind']}|{item['id']}".encode()).hexdigest()[:8]
+
+
 def read_claims():
     if not CLAIMS.exists():
         return {}
@@ -309,12 +324,12 @@ def cmd_export_claims(a):
         words = sorted({x["provider"], c["reviewer"], c["reviewer"].removesuffix("[bot]"), *a.redact}, key=len, reverse=True)
         hide = re.compile("|".join(re.escape(w) for w in words if w), re.IGNORECASE)
         for item in scorable_items(x):  # a bare approval is a response, but has nothing to label
-            cid = hashlib.sha1(f"{x['attempt']}|{item['kind']}|{item['id']}".encode()).hexdigest()[:8]
+            cid = claim_id(x["attempt"], item)
             mapping[cid] = {"attempt": x["attempt"], "provider": x["provider"], "item": item["id"]}
             prev = old.get(cid, {})
             rows.append({"claim": cid, "case": x["case"], "condition": x["condition"], "kind": item["kind"],
                          "where": f"{item['path']}:{item['line']}" if item["path"] else "",
-                         "text": hide.sub("[REDACTED]", item["body"].strip()),
+                         "text": SIGNED.sub(r"\1[REDACTED]", hide.sub("[REDACTED]", item["body"].strip())),
                          "label": prev.get("label", ""), "reason": prev.get("reason", "")})
     rows.sort(key=lambda r: r["claim"])  # hash order: reviewers are interleaved, not grouped
     CLAIMS.parent.mkdir(exist_ok=True)
@@ -343,19 +358,24 @@ def score():
     """attempt_id -> (attempt, cell text, labels). Fails if a label is not one of LABELS."""
     key = json.loads(KEY.read_text(encoding="utf-8"))["cases"]
     claims = read_claims()
-    mapping = json.loads(MAPPING.read_text(encoding="utf-8")) if MAPPING.exists() else {}
+    # claim ids are recomputed from the hashed raw evidence; mapping.json is for people, never trusted here
+    expected = {aid: {claim_id(aid, i) for i in scorable_items(x)}
+                for aid, x in attempts().items() if x.get("collected", {}).get("state") == "completed"}
+    owner = {cid: aid for aid, ids in expected.items() for cid in ids}
     by_attempt = {}
     for cid, row in claims.items():
         if row["label"] and row["label"] not in LABELS:
             raise Stop(f"claim {cid}: label {row['label']!r} is not one of {', '.join(LABELS)}")
-        by_attempt.setdefault(mapping[cid]["attempt"], []).append(row["label"])
+        if cid not in owner:
+            raise Stop(f"claim {cid} is not an item of any collected review; re-run export-claims")
+        by_attempt.setdefault(owner[cid], []).append(row["label"])
     out = {}
     for aid, x in attempts().items():
         labels = by_attempt.get(aid, [])
         state = x["state"]
         if state == "open":
             cell = "pending"
-        elif state == "completed" and ("" in labels or len(labels) < len(scorable_items(x))):  # not exported yet
+        elif state == "completed" and ("" in labels or len(labels) < len(expected[aid])):  # not exported yet
             cell = "ungraded"
         elif state in ("completed", "completed_quiet"):
             cell = outcome(key[x["case"]], x["condition"], labels)

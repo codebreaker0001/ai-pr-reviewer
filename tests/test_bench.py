@@ -76,7 +76,8 @@ class FakeGitHub:
             parts = c[-1].split("/")  # repos/OWNER/NAME/(pulls|issues)/N[/kind]
             pr = self.repos["/".join(parts[1:3])]["prs"][int(parts[4]) - 1]
             if len(parts) == 5:
-                return json.dumps({"head": {"sha": pr["headRefOid"]}, "base": {"sha": pr["base_sha"]}})
+                return json.dumps({"head": {"sha": pr["headRefOid"]}, "base": {"sha": pr["base_sha"]},
+                                   "title": pr["title"], "body": pr["body"]})
             key = {"issues/comments": "issue_comments", "pulls/comments": "review_comments", "pulls/reviews": "reviews"}
             return json.dumps([pr[key[f"{parts[3]}/{parts[5]}"]]])  # --slurp: a list of pages
         raise AssertionError(f"unexpected command {c}")
@@ -263,7 +264,22 @@ class CollectTests(unittest.TestCase):
         self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "placeholder, rewritten later",
                      updated_at="2026-12-13T11:10:00Z")
         self.collect("2026-12-13T12:00:00Z")
-        self.assertEqual((self.result()[0]["items"], self.result()[0]["late_items"]), (0, 1))
+        [r] = self.result()
+        self.assertEqual((r["state"], r["items"], r["late_items"]), ("error", 0, 1))  # not no_review: it did respond
+        self.assertIn("edited after the window", r["reason"])
+
+    def test_changed_pr_text_is_an_error(self):
+        self.gh.repos["me/reports-demo-code"]["prs"][0]["body"] = "someone rewrote the description"
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "a finding")
+        self.collect("2026-12-13T11:06:00Z")
+        self.assertEqual(self.result()[0]["state"], "error")
+
+    def test_mistyped_reviewer_stops_instead_of_no_review(self):
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "a finding")
+        self.clock = bench.ts("2026-12-13T11:06:00Z")
+        with self.assertRaises(SystemExit):
+            bench.main(["collect", "--provider", "demo", "--reviewer", "reveiwer-bot[bot]"])
+        self.assertEqual(self.result(), [])
 
     def test_fetch_that_straddles_the_cutoff_is_not_final(self):
         fetch = bench.fetch_pr
@@ -347,7 +363,7 @@ class GradingTests(unittest.TestCase):
         say("03", "Summary by AcmeCorp: batches deliveries in groups of 20")
         say("04", "If an older worker still reads legacy_format it will break")
         say("06", "Consider adding a docstring")
-        say("07", "This index will slow every insert badly")
+        say("07", "This index will slow every insert badly [re-run](https://app.example.com/api/retrigger?id=42&amp;sig=s3cr3t)")
         say("07", "late remark", at="2026-12-13T11:30:00Z")
         self.gh.post("08", "reviews", self.BOT, "2026-12-13T10:02:00Z", "", state="APPROVED")
         self.clock = bench.ts("2026-12-13T11:30:00Z")
@@ -412,6 +428,25 @@ class GradingTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.export()
         self.assertEqual(bench.CLAIMS.read_text(encoding="utf-8"), before)
+
+    def test_signed_links_are_redacted_in_claims(self):
+        text = " ".join(r["text"] for r in self.export().values())
+        self.assertNotIn("s3cr3t", text)
+        self.assertIn("&amp;sig=[REDACTED])", text)
+
+    def test_scoring_ignores_a_tampered_mapping(self):
+        self.label(self.LABELS)
+        mapping = json.loads(bench.MAPPING.read_text(encoding="utf-8"))
+        first = mapping[sorted(mapping)[0]]
+        bench.MAPPING.write_text(json.dumps({cid: first for cid in mapping}), encoding="utf-8")  # every claim -> one attempt
+        self.assertEqual(self.cells()[("code", "01")], "CAUGHT")
+
+    def test_claim_from_no_review_stops_the_report(self):
+        self.label(self.LABELS)
+        with bench.CLAIMS.open("a", newline="", encoding="utf-8") as f:
+            f.write("deadbeef,01,code,comment,,made up,TP,\n")
+        with self.assertRaises(SystemExit):
+            bench.main(["report"])
 
     def test_unlabelled_claims_leave_the_case_ungraded(self):
         self.export()
