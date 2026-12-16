@@ -32,7 +32,7 @@ Requires Python 3.10+, Git and the GitHub CLI signed in. Commands actually used 
 
 ```sh
 python key/verify.py                                  # prove the answer key
-python -m unittest discover -s tests                  # harness tests (36)
+python -m unittest discover -s tests                  # harness tests (39)
 
 python bench.py prepare --provider proofline --owner codebreaker0001
 python bench.py prepare --provider proofline --owner codebreaker0001 --condition snapshot

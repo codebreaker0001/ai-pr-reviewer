@@ -265,6 +265,16 @@ class CollectTests(unittest.TestCase):
         self.collect("2026-12-13T12:00:00Z")
         self.assertEqual((self.result()[0]["items"], self.result()[0]["late_items"]), (0, 1))
 
+    def test_fetch_that_straddles_the_cutoff_is_not_final(self):
+        fetch = bench.fetch_pr
+        def slow_fetch(*args):  # starts a second before 11:05:01, returns after it
+            self.clock = bench.ts("2026-12-13T11:06:00Z")
+            return fetch(*args)
+        with mock.patch.object(bench, "fetch_pr", slow_fetch):
+            self.collect("2026-12-13T11:05:00Z")
+        self.assertEqual(self.result(), [])
+        self.assertEqual(bench.attempts()[self.aid]["state"], "open")
+
     def test_silence_is_no_review(self):
         self.collect("2026-12-13T11:06:00Z")
         self.assertEqual(self.result()[0]["state"], "no_review")
@@ -395,6 +405,14 @@ class GradingTests(unittest.TestCase):
         self.label(self.LABELS)
         self.assertTrue(all(r["label"] for r in self.export().values()))
 
+    def test_failed_export_keeps_the_labels(self):
+        self.label(self.LABELS)
+        before = bench.CLAIMS.read_text(encoding="utf-8")
+        with mock.patch.object(bench.csv.DictWriter, "writerows", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.export()
+        self.assertEqual(bench.CLAIMS.read_text(encoding="utf-8"), before)
+
     def test_unlabelled_claims_leave_the_case_ungraded(self):
         self.export()
         self.assertEqual(self.cells()[("code", "01")], "ungraded")
@@ -418,6 +436,14 @@ class GradingTests(unittest.TestCase):
         self.assertIn("| acme | CAUGHT | PARTIAL | MISSED | FLAGGED | no_review | UNDETERMINABLE | FALSE_ALARM | QUIET_OK |", text)
         self.assertIn("| Completed reviewer-case pairs (first runs) | 7 |", text)
         self.assertIn("| No review / quota stop / error / pending | 0 / 1 / 0 / 0 |", text)
+
+    def test_labels_of_an_attempt_marked_error_are_not_counted(self):
+        self.label(self.LABELS)
+        code01 = next(x for x in bench.attempts().values() if x["condition"] == "code" and x["case"] == "01")
+        bench.main(["mark", code01["attempt"], "error", "--note", "found a problem after grading"])
+        with mock.patch("sys.stdout", new=__import__("io").StringIO()) as out:
+            bench.main(["report"])
+        self.assertIn("| acme | 1 | 3 | 1 | 1 | 0 | 1 | 0 |", out.getvalue())  # TP from 01 is gone
 
     def test_unknown_label_stops_the_report(self):
         self.label({"boundary": "YES"})

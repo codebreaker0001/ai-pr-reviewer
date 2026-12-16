@@ -241,10 +241,11 @@ def cmd_collect(a):
         print("nothing open for this provider and condition")
     for x in sorted(todo, key=lambda x: x["case"]):
         deadline = ts(x["opened_at"]) + timedelta(minutes=WINDOW_MIN)
+        started = utcnow()  # before the fetch: a fetch that straddles the cutoff may hold a pre-cutoff snapshot
         raw = fetch_pr(x["repo"], x["pr"])
         items = reviewer_items(raw, a.reviewer, deadline)
         label = f"{x['case']} ({x['attempt']})"
-        if utcnow() < deadline + timedelta(minutes=GRACE_MIN):
+        if started < deadline + timedelta(minutes=GRACE_MIN):
             final_at = (deadline + timedelta(minutes=GRACE_MIN)).isoformat(timespec="minutes")
             print(f"{label}: {len(items)} reviewer item(s) so far; final after {final_at}")
             continue
@@ -317,10 +318,12 @@ def cmd_export_claims(a):
                          "label": prev.get("label", ""), "reason": prev.get("reason", "")})
     rows.sort(key=lambda r: r["claim"])  # hash order: reviewers are interleaved, not grouped
     CLAIMS.parent.mkdir(exist_ok=True)
-    with CLAIMS.open("w", newline="", encoding="utf-8") as f:
+    tmp = CLAIMS.with_name(CLAIMS.name + ".tmp")  # labels are typed by hand: never truncate them mid-write
+    with tmp.open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, CLAIM_COLUMNS, lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
+    tmp.replace(CLAIMS)
     MAPPING.write_text(json.dumps(mapping, indent=1, sort_keys=True) + "\n", newline="\n", encoding="utf-8")
     kept = sum(1 for r in rows if r["label"])
     print(f"{len(rows)} claims in {CLAIMS.name} ({kept} already labelled); "
@@ -390,6 +393,8 @@ def cmd_report(a):
                   f"{count('error')} / {count('open')} |", ""]
     per = {}
     for x, _, labels in scored.values():
+        if x["state"] not in done:
+            continue  # error / quota_stop after grading: its old labels no longer count
         for lab in labels:
             per.setdefault(x["provider"], dict.fromkeys(LABELS + ("unlabelled",), 0))[lab or "unlabelled"] += 1
     if per:

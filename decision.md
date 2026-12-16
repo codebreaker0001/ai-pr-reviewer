@@ -477,3 +477,16 @@ Proofline MISSED 04 and 05 and was PARTIAL on 06. CodeRabbit FLAGGED 05 in `code
    changed or replaced body.
 
 **Next:** push the fixes to PR #2 and reply to each Proofline comment with the commit and the check.
+
+## Step 13 — Proofline's second review, of the fixes (2026-12-16)
+
+**What:**
+
+- Proofline re-reviewed `7f1214c`. It marked findings 1–6 fixed and raised 3 new Warnings. All 3 hold; all 3 are fixed, each with a
+  test that fails on the old `bench.py` (39 tests). `bench.py report` still gives the same `results.md`.
+
+| # | Finding | Checked how | Verdict and change |
+|---|---|---|---|
+| 8 | `collect` checks the grace cutoff after the fetch, so a fetch that straddles the cutoff is finalized | Ledger: every one of the 33 collects ran at least 48 minutes after its cutoff | Valid, no effect on these results. The time is now taken before the fetch |
+| 9 | `export-claims` truncates `claims.csv` before writing it, so a failed write loses hand-typed labels | `claims.csv` is intact: 67 claims, 67 labels | Valid, no effect. The file is written to `claims.csv.tmp` and then replaces the old one in one step |
+| 10 | `report` counts labels of an attempt marked `error` or `quota_stop` after grading | Ledger: no `error` or `quota_stop` attempt has a label | Valid, no effect. Label totals now count only `completed` and `completed_quiet` attempts |
