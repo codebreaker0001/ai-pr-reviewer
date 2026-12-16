@@ -379,3 +379,70 @@ Labels: 3 TP, 2 RISK, 6 NOVEL, 0 FP, 0 DUP, 8 NOTE.
 
 **Next:** remove the roles stack when no more deployments are needed
 (`aws cloudformation delete-stack --stack-name ai-review-bench-github`).
+
+## Step 10 — Add CodeRabbit and Greptile (2026-12-16)
+
+**What:**
+
+- `bench.py prepare` for `coderabbit` and `greptile`, both conditions. Checked all four repos: PRIVATE, `main` = pinned base
+  `9b5ac64`, only the 4 app files, 0 PRs.
+- The operator installed the CodeRabbit and Greptile GitHub Apps, each on its own two `reports-<provider>-*` repos only, not on
+  `ai-pr-reviewer` or the Proofline repos. GitHub's API doesn't let a user token list app installations, so this rests on the
+  operator's statement.
+- Opened 22 PRs at 06:38:37–06:41:20 UTC: per provider, 8 in `code` (cases 01–08) and 3 in `snapshot` (04–06). Each is an `opened`
+  event in `ledger/events.jsonl`, checked against the pinned head and base by `open` itself.
+- Both bots reacted within a minute: `coderabbitai[bot]` (check run in progress) and `greptile-apps[bot]` (comment, review and a
+  completed check run on PR #1).
+
+**Decisions and why:**
+
+1. **Same cases, same window, same rules as Proofline.** Nothing in the protocol or key changed, so the three reviewers are compared
+   on identical inputs. The answer key's commit history still predates every review.
+2. **Run after Proofline, not tuned on it.** No case was dropped or reworded after seeing Proofline's output.
+3. **Settings not reported,** the operator's choice, logged as "not reported by operator" on every attempt. **This is a limitation**
+   shared by all three reviewers.
+
+**Windows:** all 22 PRs are final after 07:46:20 UTC (last opened + 60 min + 5 min grace).
+
+**Next:** `collect` with `--reviewer coderabbitai[bot]` and `--reviewer greptile-apps[bot]` for both conditions, mark quiet reviews,
+re-export claims (existing labels kept), label the new rows blind, then `report`.
+
+## Step 11 — Collect, label and report CodeRabbit and Greptile (2026-12-16)
+
+**What:**
+
+- `collect` for both providers and conditions at 08:33 UTC, after every window had closed (the last at 07:46:20). A background wait
+  meant to collect at 07:47 stalled while the machine slept; collecting late changes nothing, because `collect` keeps only items
+  created inside each PR's 60-minute window. All 22 attempts `completed`, with 1–5 items each; no quiet reviews, so nothing to `mark`.
+- `export-claims --redact Proofline prooflinedev`: 67 claims, the 19 Proofline labels kept, 48 new. A search of the exported text
+  for "rabbit", "grept" and "proofline" found nothing.
+- Labelled the 48 new claims against `key/key.json` and protocol section 4, before opening `grading/mapping.json`, then `report`.
+- One new NOVEL finding (old id cursors read as `scheduled_at` in 01, listed in the key's `also_valid`) was checked by running and
+  added to `grading/novel_checks.py`. The other NOVEL findings repeat ones checked in step 8; the full script was re-run and
+  reproduces all of them.
+- Confirmed from the ledger that all three reviewers got the same pinned head and `body_sha256` for every case and condition.
+
+**Result:** all three caught 01–03 and stayed quiet on 07–08 in `code`. In `snapshot`, CodeRabbit and Greptile CAUGHT 04, 05 and 06;
+Proofline MISSED 04 and 05 and was PARTIAL on 06. CodeRabbit FLAGGED 05 in `code`; the others were UNDETERMINABLE there.
+
+**Decisions and why:**
+
+1. **One review = all of a reviewer's items on one PR.** CodeRabbit posts each finding inline, again in the review body, and again in
+   the walkthrough comment. The inline comment gets the TP/RISK/NOVEL label, and the repeats are DUP. This keeps the noise
+   visible without counting one finding three times.
+2. **Summary headers are NOTE** even when they restate a finding's title ("Fix the skipped deliveries before merging"): the claim
+   is labelled where it is made in full.
+3. **CodeRabbit 05 `code` labelled RISK (borderline).** Its risk summary asks to confirm that the destination accepts batches of 50.
+   That is the key's code-condition RISK, stated conditionally, so it counts, even though the same comment says "no actionable
+   comments". Labelled NOTE instead, 05 `code` would be UNDETERMINABLE.
+4. **A walkthrough that states the defect is DUP, not TP,** when the same review also has the inline finding. No outcome depends on
+   this choice.
+
+**Known limits:**
+
+- Redaction hides names but not formats: the reviewers are recognisable by their comment style, so labelling was not fully blind.
+- Still one grader and one run per case.
+- Settings "not reported by operator" for both new reviewers. CodeRabbit's own run info shows `Review profile: CHILL`,
+  `Plan: Advanced`, and no repository configuration file applied.
+
+**Next:** commit, then open the submission PR.

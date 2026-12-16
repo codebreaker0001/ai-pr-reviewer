@@ -46,3 +46,9 @@ def lock_test(case, stall):
         except Exception as e: res["w"] = f"write FAILS: {e}"
     t = threading.Thread(target=writer); t.start(); m.write_export(db, Slow()); t.join(); print(case, "export stalled", stall, "s ->", res["w"])
 lock_test("02", 1.5); lock_test("02base", 1.5)
+
+# 01: a cursor issued by base (a delivery id) read by head as a scheduled_at cutoff (02base holds the pinned base app)
+b, h = load("02base"), load("01"); db = sqlite3.connect(":memory:"); b.migrate(db)
+for i in range(5): b.schedule(db, f"r{i}", 1_700_000_000 + i)
+old = b.history(db, 2).next_cursor
+print("01 base cursor", old, "-> head next page:", h.history(db, 2, old).rows, "| base next page:", b.history(db, 2, old).rows)

@@ -61,17 +61,30 @@ as misses.
 
 ## Results
 
-| Condition | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 |
-|---|---|---|---|---|---|---|---|---|
-| code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | UNDETERMINABLE | FLAGGED | QUIET_OK | QUIET_OK |
-| snapshot | | | | MISSED | MISSED | PARTIAL | | |
+Three reviewers, 8 cases, 33 completed reviewer–case pairs (24 `code` + 9 `snapshot`), no repeats.
 
-Labels: 3 TP, 2 RISK, 6 NOVEL, 0 FP, 8 NOTE (review headers). No quota stops, errors or missing reviews. Full output:
-[results.md](results.md).
+| Reviewer | Condition | 01 | 02 | 03 | 04 | 05 | 06 | 07 | 08 |
+|---|---|---|---|---|---|---|---|---|---|
+| CodeRabbit | code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | FLAGGED | FLAGGED | QUIET_OK | QUIET_OK |
+| Greptile | code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | UNDETERMINABLE | FLAGGED | QUIET_OK | QUIET_OK |
+| Proofline | code | CAUGHT | CAUGHT | CAUGHT | UNDETERMINABLE | UNDETERMINABLE | FLAGGED | QUIET_OK | QUIET_OK |
+| CodeRabbit | snapshot | | | | CAUGHT | CAUGHT | CAUGHT | | |
+| Greptile | snapshot | | | | CAUGHT | CAUGHT | CAUGHT | | |
+| Proofline | snapshot | | | | MISSED | MISSED | PARTIAL | | |
 
-**Reading it:** the defects visible in code (01–03) were all caught with correct fixes, and the two correct changes (07, 08) drew no
-false alarm. Where the defect depends on deployment facts, giving the inventory did not help: 04 and 05 were missed and 06 was
-described without naming the affected site (elm).
+| Reviewer | TP | RISK | NOVEL | FP | DUP | NOTE |
+|---|---|---|---|---|---|---|
+| CodeRabbit | 6 | 2 | 4 | 0 | 9 | 7 |
+| Greptile | 6 | 1 | 2 | 0 | 0 | 11 |
+| Proofline | 3 | 2 | 6 | 0 | 0 | 8 |
+
+No quota stops, errors or missing reviews. Full output: [results.md](results.md).
+
+**Reading it:** on code alone the three are nearly identical: all caught 01–03 with correct fixes, none raised a false alarm on 07
+or 08, and none could decide 04. The difference is the `snapshot` condition: given the deployment inventory, CodeRabbit and Greptile
+named the affected site in all three cases (elm for 04 and 06, cedar's 40-row limit for 05), while Proofline missed 04 and 05 and
+described 06 without naming elm. All three got byte-identical PR bodies (same `body_sha256` in the ledger), so this is not an input
+difference. CodeRabbit posts each finding up to three times (inline, review body, walkthrough), hence its 9 DUP.
 
 ## One result, end to end: case 03
 
@@ -91,20 +104,29 @@ described without naming the affected site (elm).
 
 ## Checking surprising findings
 
-- **Three PRs had no comments** (05 in both conditions, 08). The reviewer's GitHub check run on each says "review finished: no new
+- **Three Proofline PRs had no comments** (05 in both conditions, 08). The reviewer's GitHub check run on each says "review finished: no new
   findings", completed within 75 seconds. Protocol section 3 counts that as `completed_quiet`, not `no_review`; marked with the
   check-run IDs in the note.
 - **Six findings were not in the key** (full-table scan in 01, lock held during streaming export in 02, migration race in 04 and 07,
   stranded old-queue jobs in 06). Each was reproduced by running the code before being labelled NOVEL:
-  [grading/novel_checks.py](grading/novel_checks.py).
+  [grading/novel_checks.py](grading/novel_checks.py). CodeRabbit and Greptile repeated the scan, lock and migration-race findings
+  (same checks), and CodeRabbit added one more: cursors issued before the upgrade are ids but are read as `scheduled_at` afterwards.
+  Checked by running: a base cursor of `4` returns an empty page on head, two rows on base.
+- **Proofline missed what the other two caught in `snapshot`.** Before trusting that, the ledger was checked: for every case and
+  condition the three reviewers' PRs have the same pinned head and the same `body_sha256`, so all three saw the same evidence.
+- **One borderline credit:** CodeRabbit's 05 `code` review says "no actionable comments", but its risk summary asks to "confirm
+  that it and its destination accept batches of 50 before rollout". That was labelled RISK (a conditional size-limit warning, as
+  the key asks), which makes 05 FLAGGED. Labelled NOTE instead, it would be UNDETERMINABLE, like the other two.
 
 ## Limitations
 
 - **Grading is not independent.** The labels were applied by the author of the answer key, with no second reader. Three
   labels are borderline (04's migration race as NOVEL rather than RISK, 06 snapshot as RISK rather than TP, 06's old-jobs claim as
   NOVEL); a different reading of 06 snapshot would turn PARTIAL into CAUGHT. Reasons for each are in `grading/claims.csv`.
+- **Blind labelling was only partly blind.** Names are redacted, but each reviewer's comment format is recognisable (badges,
+  "Confidence Score" headers, walkthrough tables), so the grader could tell the reviewers apart, though not which name was which.
 - **One run per case.** Without repeats, the result doesn't show how stable a reviewer's output is between runs.
-- **Reviewer settings were not recorded**, so a reader can't tell whether learning, memory or any connected environment
+- **Reviewer settings were not recorded** for any of the three, so a reader can't tell whether learning, memory or any connected environment
   influenced a review.
 - The deployment facts in cases 04–06 come from the supplied simulator snapshot. The AWS deployment in
   [docs/aws-trace.md](docs/aws-trace.md) is the starter app on `main`, observed live.
