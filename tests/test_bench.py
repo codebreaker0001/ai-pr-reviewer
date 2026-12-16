@@ -47,6 +47,8 @@ class FakeGitHub:
         if c[:3] == ["gh", "repo", "create"]:
             self.repos[c[3]] = {"visibility": "PRIVATE" if "--private" in c else "PUBLIC", "branches": {}, "prs": []}
             return ""
+        if c[:3] == ["git", "ls-remote", "--heads"]:
+            return "\n".join(f"{sha}\trefs/heads/{b}" for b, sha in self.repo_of(c[3])["branches"].items())
         if c[:2] == ["git", "ls-remote"]:
             sha = self.repo_of(c[2])["branches"].get("main")
             return f"{sha}\trefs/heads/main" if sha else ""
@@ -54,6 +56,8 @@ class FakeGitHub:
             sha, ref = c[-1].split(":")
             self.repo_of(c[-2])["branches"][ref.removeprefix("refs/heads/")] = sha
             return ""
+        if c[:3] == ["gh", "pr", "list"] and "--head" not in c:  # --json number --jq length
+            return str(len(self.repos[c[c.index("--repo") + 1]]["prs"]))
         if c[:3] == ["gh", "pr", "list"]:
             r, head = self.repos[c[c.index("--repo") + 1]], c[c.index("--head") + 1]
             return json.dumps([p for p in r["prs"] if p["head"] == head])
@@ -132,6 +136,17 @@ class OpenTests(unittest.TestCase):
         self.assertEqual(len(self.gh.repos["me/reports-demo-code"]["prs"]), 1)
         self.assertTrue(self.opened()[0]["recovered"])
 
+    def test_recovered_pr_with_other_text_stops_the_run(self):
+        self.open("--cases", "03")
+        bench.LEDGER.write_text("")
+        pr = self.gh.repos["me/reports-demo-code"]["prs"][0]
+        pr["body"] += "\n\n## Summary by a reviewer bot"  # appended by a reviewer: still the pinned text
+        self.open("--cases", "03")
+        bench.LEDGER.write_text("")
+        pr["body"] = "edited by hand"
+        with self.assertRaises(SystemExit):
+            self.open("--cases", "03")
+
     def test_public_repo_stops_the_run(self):
         self.gh.repos["me/reports-demo-code"] = {"visibility": "PUBLIC", "branches": {}, "prs": []}
         with self.assertRaises(SystemExit):
@@ -184,6 +199,17 @@ class OpenTests(unittest.TestCase):
         self.assertEqual(len(repo["prs"]), 8)
         self.assertEqual(sum(1 for c in self.gh.calls if c[:3] == ("gh", "repo", "create")), 1)
 
+    def test_prepare_refuses_a_repo_left_over_from_another_run(self):
+        self.open("--cases", "03")
+        with self.assertRaises(SystemExit):
+            bench.main(["prepare", "--provider", "demo", "--owner", "me"])
+
+
+class RunTests(unittest.TestCase):
+    def test_output_is_read_as_utf8_whatever_the_locale(self):
+        out = bench.run(sys.executable, "-c", "import sys; sys.stdout.buffer.write('\u00b7 \u2019 \U0001F7E1'.encode())")
+        self.assertEqual(out, "\u00b7 \u2019 \U0001F7E1")
+
 
 
 
@@ -233,6 +259,12 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(bench.sha256(raw), r["raw_sha256"])
         self.assertIn("please review", raw)  # everything is saved, even what isn't scored
 
+    def test_comment_edited_after_the_window_is_late(self):
+        self.gh.post("01", "issue_comments", BOT, "2026-12-13T10:05:00Z", "placeholder, rewritten later",
+                     updated_at="2026-12-13T11:10:00Z")
+        self.collect("2026-12-13T12:00:00Z")
+        self.assertEqual((self.result()[0]["items"], self.result()[0]["late_items"]), (0, 1))
+
     def test_silence_is_no_review(self):
         self.collect("2026-12-13T11:06:00Z")
         self.assertEqual(self.result()[0]["state"], "no_review")
@@ -264,6 +296,13 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(bench.attempts()[self.aid]["state"], "quota_stop")
         self.collect("2026-12-13T11:06:00Z")  # no longer open, so collect leaves it alone
         self.assertEqual(self.result(), [])
+
+    def test_only_no_review_can_become_completed_quiet(self):
+        with self.assertRaises(SystemExit):  # still open: the window and pin checks have not run
+            bench.main(["mark", self.aid, "completed_quiet", "--note", "x"])
+        self.collect("2026-12-13T11:06:00Z")
+        bench.main(["mark", self.aid, "completed_quiet", "--note", "check run says no findings"])
+        self.assertEqual(bench.attempts()[self.aid]["state"], "completed_quiet")
 
     def test_mark_needs_a_known_attempt_and_a_note(self):
         with self.assertRaises(SystemExit):
@@ -359,6 +398,9 @@ class GradingTests(unittest.TestCase):
     def test_unlabelled_claims_leave_the_case_ungraded(self):
         self.export()
         self.assertEqual(self.cells()[("code", "01")], "ungraded")
+
+    def test_reviews_not_yet_exported_are_ungraded(self):
+        self.assertEqual(self.cells()[("code", "01")], "ungraded")  # collected, claims.csv not written yet
 
     def test_every_outcome_follows_the_protocol(self):
         self.label(self.LABELS)

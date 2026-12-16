@@ -32,7 +32,7 @@ Requires Python 3.10+, Git and the GitHub CLI signed in. Commands actually used 
 
 ```sh
 python key/verify.py                                  # prove the answer key
-python -m unittest discover -s tests                  # harness tests (30)
+python -m unittest discover -s tests                  # harness tests (36)
 
 python bench.py prepare --provider proofline --owner codebreaker0001
 python bench.py prepare --provider proofline --owner codebreaker0001 --condition snapshot
@@ -84,7 +84,8 @@ No quota stops, errors or missing reviews. Full output: [results.md](results.md)
 or 08, and none could decide 04. The difference is the `snapshot` condition: given the deployment inventory, CodeRabbit and Greptile
 named the affected site in all three cases (elm for 04 and 06, cedar's 40-row limit for 05), while Proofline missed 04 and 05 and
 described 06 without naming elm. All three got byte-identical PR bodies (same `body_sha256` in the ledger), so this is not an input
-difference. CodeRabbit posts each finding up to three times (inline, review body, walkthrough), hence its 9 DUP.
+difference: CodeRabbit later appended its own release notes to each of its PR bodies, but the pinned text is still an exact prefix
+of all 11. CodeRabbit posts each finding up to three times (inline, review body, walkthrough), hence its 9 DUP.
 
 ## One result, end to end: case 03
 
@@ -126,6 +127,10 @@ difference. CodeRabbit posts each finding up to three times (inline, review body
 - **Blind labelling was only partly blind.** Names are redacted, but each reviewer's comment format is recognisable (badges,
   "Confidence Score" headers, walkthrough tables), so the grader could tell the reviewers apart, though not which name was which.
 - **One run per case.** Without repeats, the result doesn't show how stable a reviewer's output is between runs.
+- **Evidence text was saved through the wrong encoding.** Before the fix in step 12 of `decision.md`, `bench.py` decoded `gh` output with the
+  Windows locale (cp1252), so the 33 `raw.json` files hold `Â·` for `·` and `â€™` for `’`. Found by Proofline reviewing this
+  repo. The decoding is reversible (`s.encode("cp1252").decode("utf-8")`); applied to the saved comments it gives text identical
+  to GitHub's live API for 22 of 22 checked. Labels are unaffected; the files are kept as saved so their ledger hashes still hold.
 - **Reviewer settings were not recorded** for any of the three, so a reader can't tell whether learning, memory or any connected environment
   influenced a review.
 - The deployment facts in cases 04–06 come from the supplied simulator snapshot. The AWS deployment in

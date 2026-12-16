@@ -446,3 +446,34 @@ Proofline MISSED 04 and 05 and was PARTIAL on 06. CodeRabbit FLAGGED 05 in `code
   `Plan: Advanced`, and no repository configuration file applied.
 
 **Next:** commit, then open the submission PR.
+
+## Step 12 — Proofline reviews this repository; act on its findings (2026-12-16)
+
+**What:**
+
+- Installed Proofline on `ai-pr-reviewer` only after every benchmark run had been collected and labelled, so no reviewer could
+  see the answer key during a run. From now on, a repeat run by Proofline would not be isolated: it has seen this repo.
+- Opened [PR #2](https://github.com/codebreaker0001/ai-pr-reviewer/pull/2): `main` into `template` (the template's first commit
+  `af988eb`), so the whole benchmark is one diff. Proofline finished with 7 findings: 1 Serious, 6 Warning.
+- Checked each finding against the code and the real data before deciding. All 7 hold; all 7 are fixed. Six fixes have a test that
+  fails on the old `bench.py` and passes on the new one (36 tests). `bench.py report` gives the same `results.md` before and
+  after.
+
+| # | Finding | Checked how | Verdict and change |
+|---|---|---|---|
+| 1 | `score` grades completed reviews whose claims were never exported | Read `score`: an attempt missing from `claims.csv` had `labels = []`, which `outcome` scores | Valid. `score` now marks it `ungraded` until it has as many labels as scorable items; `export-claims` and `score` share `scorable_items` |
+| 2 | `open` logs the local body hash without checking the PR on GitHub | Compared all 33 live PR bodies with the ledger: 22 equal, 11 differ, all CodeRabbit, which appended release notes after opening. The pinned text is an exact prefix of all 11 | Valid. `open` now checks the live title, and that the live body starts with the pinned text (a prefix, so a reviewer's appended notes don't stop a recovery) |
+| 3 | `reviewer_items` scores edits made after the window | Compared `updated_at` with each deadline for every in-window comment: 0 edited after the window | Valid, no effect on these results. An item edited after the window now counts as late |
+| 4 | `run` decodes `gh` output with the locale encoding | This machine is cp1252 (`utf8_mode 0`): all 33 `raw.json` files hold mojibake (`Â·`, `â€™`, broken emoji) | Valid, and it happened. `run` uses UTF-8. The saved files stay as they are, so their ledger hashes hold; `encode("cp1252").decode("utf-8")` recovers them exactly, and gives text equal to GitHub's live API for 22 of 22 comments checked |
+| 5 | `mark completed_quiet` accepts `open` or `error` attempts | Read `cmd_mark`; the three past marks were all from `no_review` | Valid. `completed_quiet` now only replaces `no_review` |
+| 6 | `prepare` reuses a repo with leftover PRs or branches | Read `cmd_prepare`: it printed "no PRs" without checking | Valid. `prepare` now stops if the repo has any PR or a branch other than `main` |
+| 7 | `aws-trace.md` says the PR's CI run checked `edbba13` | The run log: `HEAD is now at f1c914e Merge edbba13 into fbfe7b2` | Valid wording error. `f1c914e` has the same tree as `edbba13` (`d07b84e`), so the trace holds; the doc now says which ref each run checked out |
+
+**Decisions and why:**
+
+1. **Keep the mis-decoded evidence, don't re-collect.** Rewriting `raw.json` would break the hashes that prove the evidence was not
+   edited, and re-fetching now could pick up edits made after the windows. The recovery is exact, so the original text is not lost.
+2. **Prefix check, not equality, for PR bodies.** Equality would stop every recovered CodeRabbit PR; a prefix still catches a
+   changed or replaced body.
+
+**Next:** push the fixes to PR #2 and reply to each Proofline comment with the commit and the check.

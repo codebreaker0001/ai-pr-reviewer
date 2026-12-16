@@ -44,7 +44,7 @@ class Stop(Exception):
 
 
 def run(*cmd, input=None, check=True):
-    p = subprocess.run(cmd, input=input, capture_output=True, text=True, cwd=ROOT)
+    p = subprocess.run(cmd, input=input, capture_output=True, encoding="utf-8", cwd=ROOT)
     if check and p.returncode:
         raise Stop(f"command failed: {' '.join(cmd)}\n{p.stderr.strip()}")
     return p.stdout.strip() if check else (p.returncode, p.stdout.strip())
@@ -150,7 +150,7 @@ def ensure_repo(repo, base):
 
 def find_pr(repo, branch):
     out = run("gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
-              "--json", "number,url,createdAt,headRefOid,baseRefName")
+              "--json", "number,url,createdAt,headRefOid,baseRefName,title,body")
     prs = json.loads(out or "[]")
     return prs[0] if prs else None
 
@@ -158,7 +158,11 @@ def find_pr(repo, branch):
 def cmd_prepare(a):
     """Create the private run repo with the pinned app as main, and no PRs, so the reviewer can be installed first."""
     repo = repo_name(a.owner, a.provider, a.condition)
-    ensure_repo(repo, load_pins()["base"])
+    url = ensure_repo(repo, load_pins()["base"])
+    prs = run("gh", "pr", "list", "--repo", repo, "--state", "all", "--json", "number", "--jq", "length")
+    branches = [l for l in run("git", "ls-remote", "--heads", url).splitlines() if not l.endswith("refs/heads/main")]
+    if prs != "0" or branches:
+        raise Stop(f"{repo} already has {prs} PR(s) and {len(branches)} other branch(es); prepare needs a fresh repo")
     log(event="prepared", provider=a.provider, condition=a.condition, repo=repo)
     print(f"ready: https://github.com/{repo} (private, main = pinned base, no PRs)\n"
           f"next: install the {a.provider} GitHub App on {repo} ONLY, then run `bench.py open`")
@@ -189,8 +193,10 @@ def cmd_open(a):
             run("gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title, "--body-file", f.name)
             Path(f.name).unlink()
             pr, recovered = find_pr(repo, branch), False
-        if pr["headRefOid"] != head or pr["baseRefName"] != "main":
-            raise Stop(f"{repo} PR #{pr['number']} does not match the pinned head {head[:12]} on main")
+        # a reviewer may append to the body (CodeRabbit adds release notes), so the pinned text must be its prefix
+        if (pr["headRefOid"] != head or pr["baseRefName"] != "main" or pr["title"] != title
+                or not pr["body"].startswith(body.rstrip())):
+            raise Stop(f"{repo} PR #{pr['number']} does not match the pinned head {head[:12]}, title or body")
         log(event="opened", attempt=aid, provider=a.provider, case=case, condition=a.condition, repeat=a.repeat,
             repo=repo, pr=pr["number"], pr_url=pr["url"], opened_at=pr["createdAt"], base=base, head=head,
             body_sha256=sha256(body), settings=a.settings, recovered=recovered)
@@ -221,8 +227,8 @@ def reviewer_items(raw, reviewer, deadline=None):
         for x in raw[key]:
             if (x.get("user") or {}).get("login") != reviewer or not x.get(when):
                 continue  # someone else, or a draft review that was never submitted
-            if deadline and ts(x[when]) > deadline:
-                continue
+            if deadline and ts(x.get("updated_at") or x[when]) > deadline:
+                continue  # posted, or edited, after the window
             items.append({"kind": kind, "id": x["id"], "at": x[when], "body": x.get("body") or "",
                           "path": x.get("path"), "line": x.get("line"), "state": x.get("state")})
     return sorted(items, key=lambda i: (i["at"], i["id"]))
@@ -263,6 +269,8 @@ def cmd_mark(a):
     all_attempts = attempts()
     if a.attempt not in all_attempts:
         raise Stop(f"no attempt {a.attempt} in the ledger")
+    if a.state == "completed_quiet" and all_attempts[a.attempt]["state"] != "no_review":
+        raise Stop(f"completed_quiet only replaces no_review; {a.attempt} is {all_attempts[a.attempt]['state']}")
     log(event="marked", attempt=a.attempt, state=a.state, previous=all_attempts[a.attempt]["state"], note=a.note)
     print(f"{a.attempt}: {all_attempts[a.attempt]['state']} -> {a.state}")
 
@@ -276,6 +284,12 @@ def read_raw(x):
     if sha256(data) != c["raw_sha256"]:
         raise Stop(f"{c['raw']} no longer matches the SHA-256 in the ledger")
     return json.loads(data)
+
+
+def scorable_items(x):
+    """The reviewer's in-window items with text: exactly the ones that become claims."""
+    c = x["collected"]
+    return [i for i in reviewer_items(read_raw(x), c["reviewer"], ts(c["deadline"])) if i["body"].strip()]
 
 
 def read_claims():
@@ -293,9 +307,7 @@ def cmd_export_claims(a):
         c = x["collected"]
         words = sorted({x["provider"], c["reviewer"], c["reviewer"].removesuffix("[bot]"), *a.redact}, key=len, reverse=True)
         hide = re.compile("|".join(re.escape(w) for w in words if w), re.IGNORECASE)
-        for item in reviewer_items(read_raw(x), c["reviewer"], ts(c["deadline"])):
-            if not item["body"].strip():
-                continue  # e.g. a bare approval: a response, but nothing to label
+        for item in scorable_items(x):  # a bare approval is a response, but has nothing to label
             cid = hashlib.sha1(f"{x['attempt']}|{item['kind']}|{item['id']}".encode()).hexdigest()[:8]
             mapping[cid] = {"attempt": x["attempt"], "provider": x["provider"], "item": item["id"]}
             prev = old.get(cid, {})
@@ -340,7 +352,7 @@ def score():
         state = x["state"]
         if state == "open":
             cell = "pending"
-        elif state == "completed" and "" in labels:
+        elif state == "completed" and ("" in labels or len(labels) < len(scorable_items(x))):  # not exported yet
             cell = "ungraded"
         elif state in ("completed", "completed_quiet"):
             cell = outcome(key[x["case"]], x["condition"], labels)
