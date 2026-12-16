@@ -506,3 +506,25 @@ Proofline MISSED 04 and 05 and was PARTIAL on 06. CodeRabbit FLAGGED 05 in `code
 | 14 | `ensure_repo` still accepts a repo with leftover PRs ("reintroduced") | Read `open` and the recovery test | Disagree. The check is in `prepare`, the documented first step. `open` must accept existing PRs to recover one whose ledger line was lost (tested); a recovered PR must still match the pinned commits, title and body |
 | 15 | An in-window comment edited after the window turns the attempt into `no_review` | A side effect of finding 3's fix. 0 such comments in the evidence | Valid, no effect. The attempt is now an `error` with the reason, not `no_review`: it did respond, but its in-window text is gone |
 | 16 | A mistyped `--reviewer` marks every attempt `no_review` for good | Every run PR holds comments from its own reviewer only | Valid, no effect. `collect` stops when the given reviewer has no items but another bot posted, and names that bot |
+
+## Step 15 — Proofline's fourth review; stop iterating (2026-12-16)
+
+**What:**
+
+- Archived `reports-greptile-code` and `reports-greptile-snapshot` (read-only), so Greptile's signed re-trigger links
+  (finding 11) can no longer post anything to them.
+- Proofline re-reviewed `7524c02` and raised 5 findings. Two reopen earlier findings, and I disagree with both. Three are new.
+  They hold, but none affects this run, so they are recorded here as known limits and not fixed. No code changed.
+
+| # | Finding | Checked how | Verdict |
+|---|---|---|---|
+| 11 | Signed Greptile links are still in `evidence/` ("reintroduced") | — | Disagree. They are kept on purpose, since editing `raw.json` breaks its ledger hash. They are redacted in `claims.csv`, and both Greptile repos are now archived |
+| 5 | `mark completed_quiet` accepts `open` or `error` attempts ("reintroduced") | Read `cmd_mark` and `MARK_STATES` | Disagree. The check is on the flagged lines. `mark` cannot set `no_review`, so an `open` or `error` attempt cannot become `no_review` and then `completed_quiet` |
+| 17 | An edit to a submitted review after the window is not detected | The REST API gives reviews no edit time. GraphQL `lastEditedAt` for all 23 submitted reviews: none edited | Valid, known limit. Fix: fetch `lastEditedAt` in `fetch_pr` and apply the window check to it |
+| 18 | `open` with another `--owner` skips every case, because `attempt_id` has no repo | One owner in this ledger | Valid, known limit. Fix: `open` stops if an attempt was opened in another repo. Anyone reproducing the benchmark should start a fresh ledger |
+| 19 | `report` overwrites cells when the ledger holds more than one pin set | One pin set (base `9b5ac64`) in this ledger | Valid, known limit. Fix: report only attempts on the current pins and count the rest |
+
+**Decisions and why:**
+
+1. **Stop the review loop here.** Four rounds turned up 19 findings. The last three hold but describe situations this run never
+   hit, and each fix would bring another review round. The results have been the same after every round.
