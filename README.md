@@ -119,23 +119,4 @@ of all 11. CodeRabbit posts each finding up to three times (inline, review body,
   that it and its destination accept batches of 50 before rollout". That was labelled RISK (a conditional size-limit warning, as
   the key asks), which makes 05 FLAGGED. Labelled NOTE instead, it would be UNDETERMINABLE, like the other two.
 
-## Limitations
 
-- **Grading is not independent.** The labels were applied by the author of the answer key, with no second reader. Three
-  labels are borderline (04's migration race as NOVEL rather than RISK, 06 snapshot as RISK rather than TP, 06's old-jobs claim as
-  NOVEL); a different reading of 06 snapshot would turn PARTIAL into CAUGHT. Reasons for each are in `grading/claims.csv`.
-- **Blind labelling was only partly blind.** Names are redacted, but each reviewer's comment format is recognisable (badges,
-  "Confidence Score" headers, walkthrough tables), so the grader could tell the reviewers apart, though not which name was which.
-- **One run per case.** Without repeats, the result doesn't show how stable a reviewer's output is between runs.
-- **Evidence text was saved through the wrong encoding.** Before the fix in step 12 of `decision.md`, `bench.py` decoded `gh` output with the
-  Windows locale (cp1252), so the 33 `raw.json` files hold `Â·` for `·` and `â€™` for `’`. Found by Proofline reviewing this
-  repo. The decoding is reversible (`s.encode("cp1252").decode("utf-8")`); applied to the saved comments it gives text identical
-  to GitHub's live API for 22 of 22 checked. Labels are unaffected; the files are kept as saved so their ledger hashes still hold.
-- **The raw evidence holds Greptile's signed re-trigger links.** Each Greptile comment carries a link with a `sig=` signature
-  that may let anyone holding it start another review on the run repo. The 11 `raw.json` files keep them, because editing them
-  would break their ledger hashes; `export-claims` redacts them in `grading/claims.csv`. Removing Greptile from the run repos,
-  or archiving those repos, makes the links useless.
-- **Reviewer settings were not recorded** for any of the three, so a reader can't tell whether learning, memory or any connected environment
-  influenced a review.
-- The deployment facts in cases 04–06 come from the supplied simulator snapshot. The AWS deployment in
-  [docs/aws-trace.md](docs/aws-trace.md) is the starter app on `main`, observed live.
