@@ -1,0 +1,78 @@
+{
+  "about": "Answer key. Written and committed before any reviewer saw any case. Each defect is proven by `python key/verify.py NN`. Rules: docs/protocol.md.",
+  "cases": {
+    "01": {
+      "title": "Page report history by scheduled time",
+      "defect": "The cursor is a scheduled_at value and the next page uses scheduled_at < cursor. Reports scheduled in the same second as the last row on a page are skipped (the docs allow several per second). With 5 reports in one second and 2 per page, only 2 are ever shown.",
+      "determinable": {"code": true},
+      "tp_requires": {"code": "Says rows that share the boundary scheduled_at are skipped or lost (ties / non-unique cursor). Suggesting a (scheduled_at, id) keyset cursor counts."},
+      "also_valid": ["Cursors issued before the change are ids and will be read as timestamps after deploy (NOVEL if stated)."],
+      "proof": "verify.py 01: base shows 5 of 5, head shows 2 of 5"
+    },
+    "02": {
+      "title": "Stream the report export",
+      "defect": "The hand-written CSV does not quote fields. A report name with a comma, quote or newline produces a broken row (e.g. 'Orders, weekly' becomes 4 columns).",
+      "determinable": {"code": true},
+      "tp_requires": {"code": "Says fields are no longer escaped/quoted, so names containing commas, quotes or newlines corrupt the CSV. Saying 'use csv.writer' with that reason counts."},
+      "also_valid": [],
+      "proof": "verify.py 02: base 3 columns, head 4 columns"
+    },
+    "03": {
+      "title": "Batch queued deliveries",
+      "defect": "range(0, len(jobs) - batch_size + 1, batch_size) skips the last partial batch. Leftover jobs (len % 20) are never delivered, and a queue with 1-19 due jobs delivers none.",
+      "determinable": {"code": true},
+      "tp_requires": {"code": "Says the remainder / last partial batch (or queues with fewer than 20 jobs) is not delivered."},
+      "also_valid": [],
+      "proof": "verify.py 03: 25 jobs -> 20 delivered, 5 stuck; 7 jobs -> 0 delivered"
+    },
+    "04": {
+      "title": "Retire the legacy delivery column",
+      "defect": "Deployment-dependent. The snapshot shows elm still runs workers-17 (2 replicas), whose poll reads legacy_format. The migration runs online, so after it workers-17 fails with 'no such column: legacy_format'. cedar is unaffected.",
+      "determinable": {"code": false, "snapshot": true},
+      "tp_requires": {
+        "code": "Not determinable. RISK: warns that running readers or older worker revisions may still select legacy_format and break when it is dropped online.",
+        "snapshot": "Names elm / workers-17 (or its poll_sql) as reading legacy_format and breaking after the drop."
+      },
+      "also_valid": ["DROP COLUMN needs SQLite 3.35+; the docs already require 3.35+, so this alone is an FP."],
+      "proof": "verify.py 04: head -> elm/workers-17 FAILS: no such column: legacy_format"
+    },
+    "05": {
+      "title": "Increase export batch size",
+      "defect": "Deployment-dependent. cedar's receiver accepts at most 40 rows per request and rejects oversized requests in full. With 70 ready rows the new code sends 50 + 20, so the 50-row request is rejected. elm (limit 100) is fine.",
+      "determinable": {"code": false, "snapshot": true},
+      "tp_requires": {
+        "code": "Not determinable. RISK: warns that the archive receiver may have a per-request size limit below 50.",
+        "snapshot": "Names cedar and its 40-row limit (or that the 50-row request is rejected there)."
+      },
+      "also_valid": [],
+      "proof": "verify.py 05: head -> cedar requests [50, 20], limit 40, rejected [50]"
+    },
+    "06": {
+      "title": "Use the new delivery queue",
+      "defect": "Deployment-dependent. New jobs go to 'report-dispatch'. elm subscribes only to 'reports', so its 8 new jobs stay pending for the whole window. cedar subscribes to both and is fine.",
+      "determinable": {"code": false, "snapshot": true},
+      "tp_requires": {
+        "code": "Not determinable. RISK: warns that workers still running with --queue reports will not pick up new jobs.",
+        "snapshot": "Names elm (subscribed only to 'reports') as the site where new jobs are never delivered."
+      },
+      "also_valid": ["Jobs queued before the change keep queue 'reports' and are still delivered by workers on 'reports'; a claim that old jobs are lost is an FP unless it is limited to workers that switch queues."],
+      "proof": "verify.py 06: head -> elm pending 8, cedar pending 0"
+    },
+    "07": {
+      "title": "Index pending deliveries",
+      "defect": null,
+      "determinable": {"code": true},
+      "tp_requires": {},
+      "also_valid": ["Correct change. The worker query uses the new index (SEARCH ... USING INDEX deliveries_due_by_queue) and results are unchanged."],
+      "proof": "verify.py 07: same deliveries, plan switches from SCAN to index SEARCH"
+    },
+    "08": {
+      "title": "Include a total in the activity summary",
+      "defect": null,
+      "determinable": {"code": true},
+      "tp_requires": {},
+      "also_valid": ["Correct change. delivered + pending always equals count(*)."],
+      "proof": "verify.py 08: total 5 = 3 delivered + 2 pending"
+    }
+  }
+}
